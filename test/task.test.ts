@@ -137,7 +137,7 @@ describe('a task end to end', () => {
     assert.equal(o.maxTurns, 40);
     assert.equal(o.maxBudgetUsd, 2);
     assert.equal(o.model, 'claude-sonnet-5-5');
-    assert.deepEqual(Object.keys(o.env!).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR', 'ENABLE_TOOL_SEARCH', 'HOME', 'PATH']);
+    assert.deepEqual(Object.keys(o.env!).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BUNDLED_SKILLS', 'CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CODE_DISABLE_POLICY_SKILLS', 'CLAUDE_CONFIG_DIR', 'ENABLE_TOOL_SEARCH', 'HOME', 'PATH']);
     assert.equal(o.env!.ANTHROPIC_DEFAULT_FABLE_MODEL, 'claude-fable-5-2');
     assert.equal(o.agents, undefined, 'no subagents while workers are off');
     assert.ok(!Object.values(o.env!).some((v) => /xox|ghs_|BEGIN/.test(String(v))), 'no Slack or GitHub secret reaches the subprocess');

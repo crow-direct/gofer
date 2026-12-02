@@ -218,3 +218,29 @@ describe('read-only workers', () => {
     assert.match(String(checkInit({ ...base, tools: [...tools, 'Task'] }, { model: 'claude-opus-5-5', ownTools: own, workers: [] })), /Task/);
   });
 });
+
+describe('the real init message of SDK 0.3.327 (measured on the machine, 2026-12-02)', () => {
+  const base = { type: 'system', subtype: 'init', model: 'claude-sonnet-5-5', permissionMode: 'dontAsk', apiKeySource: 'ANTHROPIC_API_KEY', mcp_servers: [{ name: 'gofer' }], agents: [], tools: ['Edit', 'Glob', 'Grep', 'Read', 'Write', 'mcp__gofer__repo_diff', 'mcp__gofer__open_pr'] };
+  const exp = { model: 'claude-sonnet-5-5', ownTools: ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr'], workers: [] };
+
+  it('passes with no plugins and only the built-in skill that no switch removes', () => {
+    assert.equal(checkInit({ ...base, plugins: [], skills: ['doctor'] }, exp), null);
+  });
+
+  it('refuses the built-in plugins by name, and any other skill', () => {
+    assert.equal(checkInit({ ...base, plugins: [{ name: 'cc-plugin-agents-md', path: 'builtin', source: 'cc-plugin-agents-md@builtin' }], skills: [] }, exp), 'the run loaded plugins: cc-plugin-agents-md@builtin');
+    assert.equal(checkInit({ ...base, plugins: [], skills: ['doctor', 'deep-research'] }, exp), 'the run loaded skills: deep-research');
+  });
+
+  it('refuses the unreachable skill once the Skill tool is offered', () => {
+    assert.match(String(checkInit({ ...base, tools: [...base.tools, 'Skill'], plugins: [], skills: ['doctor'] }, exp)), /Skill/);
+  });
+
+  it('asks the SDK to turn the built-in plugins and bundled skills off', async () => {
+    const { buildOptions } = await import('../src/agent.ts');
+    const c = config();
+    const o = buildOptions({ worktree: '/w', limits: c.limits, model: c.models.sonnet!, workers: {}, pins: {}, anthropicKey: 'k', home: '/h', claudeConfig: '/c', server: {} as any, ownTools: [], hook: async () => ({}), onSwitch: () => {}, abort: new AbortController(), catalogue: null });
+    assert.deepEqual((o.settings as any).enabledPlugins, { 'cc-plugin-agents-md@builtin': false, 'cc-plugin-privacy@builtin': false, 'cc-plugin-plugin-authoring@builtin': false });
+    assert.equal(o.env!.CLAUDE_CODE_DISABLE_BUNDLED_SKILLS, '1');
+  });
+});
