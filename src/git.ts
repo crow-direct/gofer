@@ -1,7 +1,7 @@
 // Hardened git (spec, section 6, workspace). The git folder sits outside the clone; every call names it by flag,
 // loads no system or global config, runs no hook, uses no credential helper and never prompts.
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 export interface GitPaths { gitDir: string; workTree: string }
@@ -13,6 +13,8 @@ export interface GitEnv {
   askpass: string;
   /** 'https' in production; tests use a file remote. */
   protocol: 'https' | 'file';
+  /** The forward proxy on the machine, passed to git as HTTPS_PROXY. */
+  proxy?: string;
 }
 
 export class GitError extends Error {}
@@ -49,6 +51,7 @@ export function gitEnv(env: GitEnv, token?: string): NodeJS.ProcessEnv {
     GIT_PROTOCOL_FROM_USER: '0',
     LC_ALL: 'C',
   };
+  if (env.proxy) { e.HTTPS_PROXY = env.proxy; e.https_proxy = env.proxy; }
   if (token) e.GOFER_GIT_TOKEN = token;
   return e;
 }
@@ -78,6 +81,26 @@ export async function clone(env: GitEnv, url: string, branch: string, dir: strin
 /** A bare mirror of one repository, kept warm across tasks. It lives outside every work tree the model can write. */
 export async function syncMirror(env: GitEnv, url: string, branch: string, mirror: string, token?: string): Promise<void> {
   if (!/^[A-Za-z0-9._/-]{1,100}$/.test(branch) || branch.startsWith('-')) throw new GitError('the base branch name is not plain');
+  await withLock(`${mirror}.lock`, () => syncMirrorUnlocked(env, url, branch, mirror, token));
+}
+
+/** One writer per mirror at a time: the timer and a task may both fetch. The lock is a folder; mkdir is atomic. A lock
+ *  older than 10 min is taken as stale (a fetch has a 5 min limit). Waits up to 120 s. */
+export async function withLock<T>(lock: string, fn: () => Promise<T>): Promise<T> {
+  mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
+  const end = Date.now() + 120_000;
+  for (;;) {
+    try { mkdirSync(lock, { mode: 0o700 }); break; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      try { if (Date.now() - statSync(lock).mtimeMs > 600_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
+      if (Date.now() > end) throw new GitError(`the mirror is busy: ${lock} is held`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  try { return await fn(); } finally { rmSync(lock, { recursive: true, force: true }); }
+}
+
+async function syncMirrorUnlocked(env: GitEnv, url: string, branch: string, mirror: string, token?: string): Promise<void> {
   if (!existsSync(join(mirror, 'HEAD'))) {
     mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
     await git(env, ['clone', '--bare', '--no-tags', '--single-branch', '--branch', branch, '--config', 'core.symlinks=false', '--config', 'core.hooksPath=/dev/null', url, mirror], { token });

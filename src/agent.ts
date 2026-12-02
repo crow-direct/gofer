@@ -51,6 +51,8 @@ export interface AgentSpec {
   hook: HookCallback;
   /** Runs when the SDK switches the model mid-run, for example on a fallback; the task aborts. */
   onSwitch: (from: string, to: string) => void;
+  /** The machine's forward proxy, passed on to the model subprocess. */
+  proxy?: string;
   abort: AbortController;
   catalogue: string | null;
 }
@@ -99,6 +101,7 @@ export function buildOptions(s: AgentSpec): Options {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       ENABLE_TOOL_SEARCH: 'false',
       ...pin,
+      ...(s.proxy ? { HTTPS_PROXY: s.proxy, https_proxy: s.proxy, NO_PROXY: 'localhost,127.0.0.1' } : {}),
       CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS: '1',
       ...(hasWorkers ? {
         CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1',

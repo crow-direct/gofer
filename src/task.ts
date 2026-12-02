@@ -27,6 +27,8 @@ export interface Deps {
   gitBase: string;
   dirs: { work: string; home: string; claudeConfig: string; mirrors: string };
   anthropicKey: string;
+  /** The machine's forward proxy, if any (HTTPS_PROXY of the host process). */
+  proxy?: string;
   now?: () => number;
 }
 
@@ -85,7 +87,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     const pinOf = (family: string) => configured.find((id) => id.startsWith(`claude-${family}-`)) ?? t.model.id;
     const options = buildOptions({
       worktree: paths.workTree, limits: c.limits, model: t.model, workers, pins: { sonnet: pinOf('sonnet'), opus: pinOf('opus'), haiku: pinOf('haiku'), fable: pinOf('fable') },
-      anthropicKey: d.anthropicKey, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, catalogue,
+      anthropicKey: d.anthropicKey, proxy: d.proxy, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, catalogue,
       onSwitch: (from, to) => { progress.reason = `switch: the SDK switched the model from ${from} to ${to}`; d.log('model.switched', { task: t.id, from, to }); },
     });
     if (abort.signal.aborted) throw new Error('stopped before the model started');
