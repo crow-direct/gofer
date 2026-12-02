@@ -1,0 +1,7 @@
+# Gofer's secrets on its machine. load-secrets.sh (holdback infra/host) reads each reference at start with the
+# service account of this machine, which reads the vault crow-gofer and nothing else, and writes
+# /run/crow/gofer/gofer.env (memory only, root, mode 0400). systemd reads it into gofer.service's environment.
+GOFER_SLACK_BOT_TOKEN=op://crow-gofer/gofer-slack-bot/credential
+GOFER_SLACK_APP_TOKEN=op://crow-gofer/gofer-slack-app/credential
+GOFER_ANTHROPIC_API_KEY=op://crow-gofer/gofer-anthropic/credential
+GOFER_GITHUB_APP_KEY_FILE=/run/crow/gofer/github-app.pem

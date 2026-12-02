@@ -1,0 +1,13 @@
+{
+  "role": "gofer",
+  "units": [
+    { "unit": "crow-secrets.service", "name": "the secrets loader", "mustRun": true },
+    { "unit": "squid.service", "name": "the egress proxy", "mustRun": true },
+    { "unit": "gofer.service", "name": "Gofer", "mustRun": true },
+    { "unit": "gofer-mirror.service", "name": "the mirror fetch", "mustRun": false }
+  ],
+  "sockets": [
+    { "unit": "gofer.service", "name": "Gofer's socket to Slack", "grep": "socket: |gofer.started", "up": "\"line\":\"socket: connected\"", "down": "socket: (could not open a connection|Slack asked to reconnect)|gofer\\.started" }
+  ],
+  "logs": "journalctl -u gofer -u gofer-mirror -u crow-secrets -u squid -n 100"
+}

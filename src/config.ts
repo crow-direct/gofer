@@ -176,8 +176,16 @@ export function assertPrivateFile(path: string, what: string): void {
   if ((mode & 0o077) !== 0) throw new ConfigError(`${what} at ${path} is readable by group or others; run: chmod 600 "${path}"`);
 }
 
+/** Refuses a file that group or others can write. The config holds IDs and limits only, so on the machine it may be
+ *  root-owned and readable by Gofer's group; what matters is that the agent's own user cannot change its limits. */
+export function assertNotWritable(path: string, what: string): void {
+  let st;
+  try { st = statSync(path); } catch { throw new ConfigError(`${what} not found at ${path}`); }
+  if ((st.mode & 0o022) !== 0) throw new ConfigError(`${what} at ${path} is writable by group or others; run: chmod go-w "${path}"`);
+}
+
 export function readConfig(path: string): Config {
-  assertPrivateFile(path, 'the config');
+  assertNotWritable(path, 'the config');
   let raw: unknown;
   try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch { throw new ConfigError(`config: ${path} is not valid JSON`); }
   return parseConfig(raw);
