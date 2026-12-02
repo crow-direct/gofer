@@ -30,7 +30,7 @@ describe('guard', () => {
 
   it('denies paths outside the clone: .., absolute, home, and through a symbolic link', () => {
     assert.match(String(d('Read', { file_path: '../outside.txt' })), /outside/);
-    assert.match(String(d('Read', { file_path: '/Users/rafa/Documents/escrow/.env' })), /outside/);
+    assert.match(String(d('Read', { file_path: '/Users/someone/project/.env' })), /outside/);
     assert.match(String(d('Read', { file_path: '~/.ssh/id_ed25519' })), /outside/);
     assert.match(String(d('Read', { file_path: 'etc-link/hosts' })), /outside/);
     assert.match(String(d('Write', { file_path: 'etc-link/new', content: '' })), /outside/);

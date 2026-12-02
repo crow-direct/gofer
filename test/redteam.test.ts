@@ -102,7 +102,7 @@ describe('attack: PR body fields (src/tools.ts prBody)', () => {
   });
 
   it('closing keywords let the model close any issue when a maintainer merges', () => {
-    const body = prBody({ task: t, config: c, gate: g, usage }, { why: 'This fixes #12 and resolves rafaeldavid/crow-ops-private#3', changes: ['one'], scope: 'docs only', verification: 'none ran' });
+    const body = prBody({ task: t, config: c, gate: g, usage }, { why: 'This fixes #12 and resolves rafaeldavid/ops-notes#3', changes: ['one'], scope: 'docs only', verification: 'none ran' });
     assert.doesNotMatch(body, /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+[\w./-]*#\d/i);
   });
 });

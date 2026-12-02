@@ -1,8 +1,8 @@
 // Hardened git (spec, section 6, workspace). The git folder sits outside the clone; every call names it by flag,
 // loads no system or global config, runs no hook, uses no credential helper and never prompts.
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 export interface GitPaths { gitDir: string; workTree: string }
 
@@ -59,7 +59,7 @@ export function git(env: GitEnv, args: string[], o: { paths?: GitPaths; token?: 
     const child = execFile('git', full, { env: gitEnv(env, o.token), maxBuffer: o.maxBuffer ?? 32 * 1024 * 1024, timeout: 300_000, cwd: o.paths?.workTree ?? env.home }, (err, stdout, stderr) => {
       if (err) {
         const said = String(stderr || err.message).split('\n').filter((l) => l && !/token|password|authorization/i.test(l)).slice(-3).join(' ');
-        fail(new GitError(`git ${args[0]} failed: ${said}`));
+        fail(new GitError(`git ${args.find((a, k) => !a.startsWith('-') && !(k > 0 && args[k - 1] === '--git-dir')) ?? ''} failed: ${said}`));
       } else ok(stdout);
     });
     if (o.input !== undefined) child.stdin?.end(o.input);
@@ -73,6 +73,37 @@ export async function clone(env: GitEnv, url: string, branch: string, dir: strin
   await git(env, ['clone', '--depth', '1', '--single-branch', '--no-tags', '--no-recurse-submodules', '--branch', branch,
     '--config', 'core.symlinks=false', '--config', 'core.hooksPath=/dev/null', '--separate-git-dir', paths.gitDir, url, paths.workTree], { token });
   return paths;
+}
+
+/** A bare mirror of one repository, kept warm across tasks. It lives outside every work tree the model can write. */
+export async function syncMirror(env: GitEnv, url: string, branch: string, mirror: string, token?: string): Promise<void> {
+  if (!/^[A-Za-z0-9._/-]{1,100}$/.test(branch) || branch.startsWith('-')) throw new GitError('the base branch name is not plain');
+  if (!existsSync(join(mirror, 'HEAD'))) {
+    mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
+    await git(env, ['clone', '--bare', '--no-tags', '--single-branch', '--branch', branch, '--config', 'core.symlinks=false', '--config', 'core.hooksPath=/dev/null', url, mirror], { token });
+  }
+  await git(env, ['--git-dir', mirror, 'fetch', '--no-tags', '--prune', '--no-recurse-submodules', url, `+refs/heads/${branch}:refs/heads/${branch}`], { token });
+  await git(env, ['--git-dir', mirror, 'worktree', 'prune'], {});
+}
+
+/** A fresh, detached work tree of the base branch for one task. The git folder for it stays inside the mirror; its path
+ *  is read from the new work tree's .git file at once, before any model runs, and every later call names it by flag. */
+export async function addWorktree(env: GitEnv, mirror: string, branch: string, dir: string): Promise<GitPaths> {
+  const workTree = join(dir, 'repo');
+  if (existsSync(workTree)) throw new GitError(`the folder ${workTree} exists already`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  await git(env, ['--git-dir', mirror, 'worktree', 'add', '--detach', workTree, `refs/heads/${branch}`], {});
+  const pointer = /^gitdir: (.+)$/m.exec(readFileSync(join(workTree, '.git'), 'utf8'))?.[1]?.trim() ?? '';
+  const gitDir = isAbsolute(pointer) ? pointer : resolve(workTree, pointer);
+  if (!gitDir.startsWith(join(mirror, 'worktrees'))) throw new GitError('the new work tree points outside its mirror');
+  return { gitDir, workTree };
+}
+
+/** Removes a task's work tree and its record in the mirror. */
+export async function removeWorktree(env: GitEnv, mirror: string, p: GitPaths): Promise<void> {
+  await git(env, ['--git-dir', mirror, 'worktree', 'remove', '--force', p.workTree], {}).catch(() => {});
+  rmSync(dirname(p.workTree), { recursive: true, force: true });
+  await git(env, ['--git-dir', mirror, 'worktree', 'prune'], {}).catch(() => {});
 }
 
 /** Stages everything in the work tree. */

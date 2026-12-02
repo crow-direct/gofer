@@ -5,7 +5,7 @@ import type { Options, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { buildOptions, checkInit } from './agent.ts';
 import type { BuyWaiter } from './buy.ts';
 import type { Config } from './config.ts';
-import { clone, hideTracked, showBase, type GitEnv } from './git.ts';
+import { addWorktree, hideTracked, removeWorktree, showBase, syncMirror, type GitEnv, type GitPaths } from './git.ts';
 import type { GitHub } from './github.ts';
 import { codeownersPaths, FILE_TOOLS, guard, SECRET_FILE } from './guard.ts';
 import type { Logger, State, UsageRecord } from './log.ts';
@@ -25,7 +25,7 @@ export interface Deps {
   query: QueryFn;
   git: GitEnv;
   gitBase: string;
-  dirs: { work: string; home: string; claudeConfig: string };
+  dirs: { work: string; home: string; claudeConfig: string; mirrors: string };
   anthropicKey: string;
   now?: () => number;
 }
@@ -46,14 +46,18 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
   let result: any = null;
   const dir = join(d.dirs.work, t.id);
   const inflight = new Set<Promise<unknown>>();
+  let worktree: { mirror: string; paths: GitPaths } | null = null;
   const wall = setTimeout(() => { progress.reason = 'wall'; abort.abort(); }, c.limits.maxWallSec * 1000);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const url = `${d.gitBase}/${t.repo.owner}/${t.repo.name}.git`;
-    progress.state = 'cloning';
-    const paths = t.repo.public
-      ? await clone(d.git, url, t.repo.base, dir)
-      : await d.github.withToken(t.repo.owner, t.repo.name, { contents: 'read' }, (token) => clone(d.git, url, t.repo.base, dir, token));
+    progress.state = 'preparing';
+    // A warm mirror per repository, fetched before each task; a fresh work tree per task.
+    const mirror = join(d.dirs.mirrors, t.repo.owner, `${t.repo.name}.git`);
+    if (t.repo.public) await syncMirror(d.git, url, t.repo.base, mirror);
+    else await d.github.withToken(t.repo.owner, t.repo.name, { contents: 'read' }, (token) => syncMirror(d.git, url, t.repo.base, mirror, token));
+    const paths = await addWorktree(d.git, mirror, t.repo.base, dir);
+    worktree = { mirror, paths };
     paths.workTree = realpathSync(paths.workTree);
     const hidden = await hideTracked(d.git, paths, SECRET_FILE);
     if (hidden.length) d.log('clone.hidden', { task: t.id, files: hidden.length });
@@ -72,6 +76,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     const hook = guard({ worktree: paths.workTree, maintainers, tools: [...FILE_TOOLS, ...names] }, (tool, why) => d.log('guard.denied', { task: t.id, tool, why }));
     const catalogue = names.includes('mcp__gofer__ask_crow_to_buy') ? c.buy!.catalogue : null;
     const options = buildOptions({ worktree: paths.workTree, limits: c.limits, anthropicKey: d.anthropicKey, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, catalogue });
+    if (abort.signal.aborted) throw new Error('stopped before the model started');
     progress.state = 'running';
     let first = true;
     for await (const m of d.query({ prompt: taskPrompt(t), options }) as AsyncIterable<any>) {
@@ -116,7 +121,10 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     await post(`Failed: ${why}. ${nothing}`);
   }
 
-  if (outcome === 'pr' || outcome === 'answer') rmSync(dir, { recursive: true, force: true });
+  if (outcome === 'pr' || outcome === 'answer') {
+    if (worktree) await removeWorktree(d.git, worktree.mirror, worktree.paths);
+    rmSync(dir, { recursive: true, force: true });
+  }
   const u = tokens(result);
   return {
     task: t.id, member: t.member, repo: `${t.repo.owner}/${t.repo.name}`, start: new Date(start).toISOString(), end: new Date(now()).toISOString(), outcome,
