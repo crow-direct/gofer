@@ -45,7 +45,8 @@ ok "code, config and manifest are out of Gofer's reach"
 as_gofer curl -sS -m 10 -o /dev/null https://api.github.com/zen 2>/dev/null && fail "gofer reached GitHub without the proxy"
 [ "$(as_gofer curl -sS -m 20 -x http://127.0.0.1:3128 -o /dev/null -w '%{http_code}' https://api.github.com/zen)" = 200 ] || fail "gofer could not reach GitHub through the proxy"
 as_gofer curl -sS -m 10 -x http://127.0.0.1:3128 -o /dev/null https://example.com 2>/dev/null && fail "the proxy let gofer reach example.com"
-as_gofer curl -sS -m 10 -x http://127.0.0.1:3128 -o /dev/null http://slack.com 2>/dev/null && fail "the proxy allowed plain HTTP"
+# Plain HTTP gets the proxy's own 403 (curl exits 0 on an HTTP error, so the status code is what counts).
+[ "$(as_gofer curl -s -m 10 -x http://127.0.0.1:3128 -o /dev/null -w '%{http_code}' http://slack.com || true)" = 403 ] || fail "the proxy allowed plain HTTP"
 as_gofer curl -sS -m 10 -x http://127.0.0.1:3128 -o /dev/null https://140.82.112.3 2>/dev/null && fail "the proxy allowed an address instead of a name"
 ok "egress: the proxy only, and through it only the listed hosts on 443"
 
