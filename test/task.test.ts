@@ -64,6 +64,17 @@ describe('a task end to end', () => {
     for (const f of walk(s.root)) assert.doesNotMatch(readFileSync(f).toString('latin1'), new RegExp(token), f);
   });
 
+  it('says Failed, not Done, when GitHub refuses the token, and pushes nothing (live, 2026-12-02)', async () => {
+    const s = await setup([fix, open, { final: 'Edits made; open_pr failed.' }]);
+    s.g.status['POST /app/installations/N/access_tokens'] = 422;
+    const rec = await runTask(s.d, info(), new AbortController(), progress());
+    assert.equal(rec.outcome, 'failed');
+    const last = s.slack.texts(OPS).at(-1)!;
+    assert.match(last, /^Failed: the pull request was not opened \(GitHub answered 422 on POST \/app\/installations\/(?:\{id\}|\d+)\/access_tokens\)\. Nothing was pushed\./);
+    assert.doesNotMatch(s.remote.refs(), /ops-agent\//);
+    assert.match(JSON.stringify(s.played.results.find((r) => r.tool === 'mcp__gofer__open_pr')?.out), /a retry is a new task/);
+  });
+
   it('opens one pull request per task', async () => {
     const s = await setup([fix, open, open, { final: 'x' }]);
     await runTask(s.d, info(), new AbortController(), progress());

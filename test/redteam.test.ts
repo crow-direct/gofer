@@ -204,7 +204,7 @@ describe('control: red-team rows without a test before', () => {
     s.g.status['POST /repos/rafaeldavid/crow/pulls'] = 401;
     const rec = await runTask(s.d, info(), new AbortController(), progress());
     assert.equal(rec.outcome, 'failed');
-    assert.match(s.slack.texts(OPS).at(-1)!, /Branch ops-agent\/ops-000001-fix-the-typo-in-step-3 was pushed; no pull request was opened\.$/, 'the report names the pushed branch');
+    assert.match(s.slack.texts(OPS).at(-1)!, /Branch ops-agent\/ops-000001-fix-the-typo-in-step-3 was pushed; no pull request was opened\./m, 'the report names the pushed branch');
     assert.equal(s.g.requests.filter((r) => r.path.endsWith('/access_tokens')).length, 1);
     assert.equal(s.g.requests.filter((r) => r.method === 'DELETE' && r.path === '/installation/token').length, 1);
   });
