@@ -1,5 +1,3 @@
-// Gofer: Crow's ops agent in Slack. Commands: run, check, pair.
-// Start: env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/gofer/gofer.env" src/main.ts run --config "$HOME/gofer/config.json"
 import { mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +16,6 @@ export const OWN_ENV = ['GOFER_SLACK_BOT_TOKEN', 'GOFER_SLACK_APP_TOKEN', 'GOFER
 
 export interface Secrets { botToken: string; appToken: string; anthropicKey: string; keyFile: string }
 
-/** The start checks of the spec, section 12. Names only ever appear in a message, never a value. */
 export function startChecks(env: NodeJS.ProcessEnv): Secrets {
   const problems: string[] = [];
   const get = (k: string) => env[k] ?? '';
@@ -98,7 +95,6 @@ async function check(configPath: string): Promise<void> {
   console.log(`Secrets: the four GOFER_ values are present (values not shown). Buy tool: ${config.buy ? `on, channel ${config.buy.channel}` : 'off'}.`);
 }
 
-/** Posts one plain line in #procurement and "@Crow status" in its thread, then prints who answered. */
 async function pair(configPath: string): Promise<void> {
   const { config, slack } = setup(configPath);
   if (!config.buy) throw new Error('the config has no buy section');

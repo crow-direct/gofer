@@ -1,4 +1,3 @@
-// Member choice of model and read-only workers (addendum, sections 12 and 13; red-team rows 25 to 34).
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -63,7 +62,7 @@ describe('member choice of model', () => {
 
   it('row 34: a task starts only when the day has room for its model\'s whole limit', async () => {
     const state = new State(join(tmp('models-day'), 'state'));
-    state.addUsage(rec('ops-000000', 5_000_000)); // 5.00 USD spent of 10.00
+    state.addUsage(rec('ops-000000', 5_000_000));
     const m = intake({ state });
     await m.it.onEnvelope(envelope(mention('model: fable\nbig task')));
     await m.it.onEnvelope(envelope(mention('model: opus\nmedium task')));

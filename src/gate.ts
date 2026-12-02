@@ -1,4 +1,3 @@
-// The diff gate (spec, section 9). It runs on the staged diff before any token exists.
 import { gitPath, protectedPath } from './guard.ts';
 import { looksSecret } from './log.ts';
 import { allowedUrl, decodeEntities, HIDDEN, linkHosts } from './say.ts';
@@ -6,11 +5,8 @@ import { allowedUrl, decodeEntities, HIDDEN, linkHosts } from './say.ts';
 export interface GateLimits { maxLines: number; maxFiles: number }
 
 export interface GateInput {
-  /** `git diff --cached --raw -z` output. */
   raw: string;
-  /** `git diff --cached --numstat -z` output. */
   numstat: string;
-  /** `git diff --cached -U0` output. */
   patch: string;
   maintainers: string[];
   linkAllowlist: string[];
@@ -26,7 +22,6 @@ export interface GateResult {
   newHosts: string[];
 }
 
-/** Parses `--raw -z`: ":oldmode newmode oldsha newsha status\0path\0[path2\0]". */
 export function parseRaw(raw: string): Array<{ oldMode: string; newMode: string; status: string; paths: string[] }> {
   const parts = raw.split('\0');
   const out: Array<{ oldMode: string; newMode: string; status: string; paths: string[] }> = [];
@@ -42,13 +37,10 @@ export function parseRaw(raw: string): Array<{ oldMode: string; newMode: string;
   return out;
 }
 
-/** Any syntax that makes a renderer fetch a resource: Markdown images, and HTML elements or attributes that load one. Linear: no nesting. */
 const LOADS = /!\[|<\s*(?:img|picture|source|video|audio|track|iframe|frame|embed|object|image|svg|use|link|input|meta|body|table|td|th|div|span|p|a)\b[^\n]{0,4000}?\b(?:src|srcset|data|poster|background|href|xlink:href|style)\s*=|\bsrcset\s*=|url\s*\(/i;
-/** Absolute addresses, including protocol-relative ones. Bounded, so it runs in linear time. */
 const ABSOLUTE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>()\]]{1,2000}|(?<![:\w/])\/\/[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}[^\s"'<>()\]]{0,2000}|\\\\[a-z0-9.-]{1,253}\\[^\s"'<>]{0,2000}/gi;
 const MAX_LINE = 10_000;
 
-/** Splits a unified diff into added and removed lines, reading hunks, so an added line that starts with "++" is not taken for a file header. */
 export function hunkLines(patch: string): { added: string[]; removed: string[] } {
   const added: string[] = [];
   const removed: string[] = [];
@@ -62,7 +54,6 @@ export function hunkLines(patch: string): { added: string[]; removed: string[] }
   }
   return { added, removed };
 }
-
 
 export function gate(i: GateInput): GateResult {
   const entries = parseRaw(i.raw);
@@ -103,8 +94,6 @@ export function gate(i: GateInput): GateResult {
   if (HIDDEN.test(addedRaw) || HIDDEN.test(addedText)) return result('the change adds invisible characters (Unicode tags, zero-width or bidi controls)');
   if (paths.length > i.limits.maxFiles) return result(`the change touches ${paths.length} files; the limit is ${i.limits.maxFiles}`);
   if (added + removed > i.limits.maxLines) return result(`the change has ${added + removed} changed lines; the limit is ${i.limits.maxLines}`);
-  // When the change adds anything a renderer would load, every new absolute address must be on the link allowlist.
-  // This holds whatever Markdown or HTML trick hides which address is the image: brackets, references, quotes.
   if (LOADS.test(addedText)) {
     for (const m of addedText.matchAll(ABSOLUTE)) {
       const u = m[0].startsWith('//') ? `https:${m[0]}` : m[0];

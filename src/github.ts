@@ -1,4 +1,3 @@
-// GitHub App tokens and the few REST calls Gofer makes (spec, section 9). The documented steps, with node:crypto and fetch.
 import { createSign } from 'node:crypto';
 
 type J = any;
@@ -9,7 +8,6 @@ export class GitHubError extends Error {
   constructor(status: number, what: string) { super(`GitHub answered ${status} on ${what}`); this.status = status; this.what = what; }
 }
 
-/** The only requests the client sends. Anything else is refused before it leaves: there is no merge route. */
 const ROUTES: Array<[string, RegExp]> = [
   ['POST', /^\/app\/installations\/\d+\/access_tokens$/],
   ['GET', /^\/app\/installations$/],
@@ -23,7 +21,6 @@ export const routeAllowed = (method: string, path: string): boolean => ROUTES.so
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64url');
 
-/** An App token: RS256, issuer the App's client ID, issued 60 s ago, expiring 120 s ahead. */
 export function appJwt(clientId: string, pem: string, nowSec: number = Math.floor(Date.now() / 1000)): string {
   const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const body = b64url(JSON.stringify({ iat: nowSec - 60, exp: nowSec + 120, iss: clientId }));
@@ -37,7 +34,6 @@ export interface GitHubOptions {
   clientId: string;
   readKey: () => string;
   base?: string;
-  /** Where pull request pages live; a returned address must start with it. */
   web?: string;
   fetch?: typeof fetch;
 }
@@ -82,7 +78,6 @@ export class GitHub {
     return found.id;
   }
 
-  /** A token for one repository with only the named permissions. GitHub expires it after 1 hour; Gofer revokes it sooner. */
   async mint(owner: string, repo: string, permissions: Permissions): Promise<string> {
     const id = await this.installationFor(owner);
     const j = await this.call('POST', `/app/installations/${id}/access_tokens`, this.jwt(), { repositories: [repo], permissions });
@@ -108,13 +103,12 @@ export class GitHub {
     await this.call('POST', `/repos/${owner}/${repo}/issues/${n}/labels`, token, { labels: [label] });
   }
 
-  /** Mints a token, hands it to one use, and revokes it whatever happens. */
   async withToken<T>(owner: string, repo: string, permissions: Permissions, use: (token: string) => Promise<T>): Promise<T> {
     const token = await this.mint(owner, repo, permissions);
     try {
       return await use(token);
     } finally {
-      await this.revoke(token).catch(() => { /* it expires after 1 hour anyway */ });
+      await this.revoke(token).catch(() => {  });
     }
   }
 }

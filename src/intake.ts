@@ -1,4 +1,3 @@
-// Intake (spec, section 8): the checks every event passes before any model call, the thread commands and the queue of one.
 import type { BuyWaiter } from './buy.ts';
 import type { Config } from './config.ts';
 import type { Logger, State, UsageRecord } from './log.ts';
@@ -35,10 +34,8 @@ export class Intake {
     this.c = c; this.slack = slack; this.state = state; this.botUserId = botUserId; this.run = run; this.waiter = waiter; this.log = log; this.now = now;
   }
 
-  /** Resolves when no task runs or waits. Tests use it. */
   drained(): Promise<void> { return this.idle; }
 
-  /** Tells each thread whose task the last process left open, then forgets them. */
   async noticeRestart(): Promise<void> {
     for (const t of this.state.openTasks()) await this.slack.post({ channel: t.channel, thread_ts: t.thread, text: say.restarted }).catch(() => {});
     this.state.setOpenTasks([]);
@@ -50,7 +47,6 @@ export class Intake {
     if (e?.type !== 'app_mention') return;
     if (env.payload?.team_id !== this.c.teamId) return;
     if (automated(e)) {
-      // Bot posts go to the buy waiter and nowhere else. A bot can never give Gofer a task.
       if (!this.waiter?.accept(e)) this.log('intake.bot_dropped', { channel: e.channel });
       return;
     }
@@ -77,7 +73,6 @@ export class Intake {
     if (text.length === 0) { await this.reply(e.channel, thread, say.empty); return; }
     if (text.length > this.c.limits.maxTaskChars) { await this.reply(e.channel, thread, say.tooLong(this.c.limits.maxTaskChars)); return; }
 
-    // Header lines, in either order, one of each at most: "repo: <name>" and "model: <alias>". The host reads them; the model never chooses.
     let body = text;
     let repoKey = this.c.defaultRepo;
     let modelAlias = this.c.defaultModel;
@@ -134,7 +129,6 @@ export class Intake {
           this.state.addUsage(record);
           this.log('task.end', { task: record.task, outcome: record.outcome, turns: record.turns, costMicroUsd: record.costMicroUsd });
         } catch (e) {
-          // A crash after the model ran must not hand back the day's room: the task counts at its model's whole limit.
           const t = next.info;
           const at = new Date(this.now()).toISOString();
           this.state.addUsage({ task: t.id, member: t.member, repo: `${t.repo.owner}/${t.repo.name}`, start: at, end: at, outcome: 'crashed', model: t.model.id, alias: t.modelAlias, models: {}, unexpected: [], turns: next.progress.turns, durationMs: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: t.model.maxCostCents * 10_000, pr: null });
@@ -143,7 +137,6 @@ export class Intake {
         next = this.waiting.shift();
         if (next) {
           next.progress.since = this.now();
-          // The reservation again: a queued task starts only if the day still has room for its model's whole limit.
           while (next && !this.room(next.info.model.maxCostCents)) {
             const left = this.leftTodayCents();
             await this.reply(next.info.channel, next.info.thread, left <= 0 ? say.dailyLimit(this.c.limits.maxCostCentsPerDay) : say.dailyRoom(next.info.modelAlias, next.info.model.maxCostCents, left));
@@ -178,12 +171,10 @@ export class Intake {
     await this.reply(channel, thread, say.stoppedWaiting(job.info.id));
   }
 
-  /** Cents left of today's limit, from the usage records. */
   private leftTodayCents(): number {
     return this.c.limits.maxCostCentsPerDay - Math.ceil(this.state.spentTodayMicro() / 10_000);
   }
 
-  /** True when the day's remainder covers a task's whole limit (the reservation rule). */
   private room(cents: number): boolean {
     return this.leftTodayCents() >= cents;
   }

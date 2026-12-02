@@ -1,15 +1,10 @@
-// Message texts and the output rules of the spec, section 8: escape, link allowlist, length cut.
-
-/** Escapes Slack's three control characters, so text cannot tag a person, ping the channel or forge a link. */
 export const esc = (t: unknown): string => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const URL_RE = /\b(?:https?|ftp|file|data|javascript|mailto|slack):[^\s<>"'`)\]]*/gi;
 
-/** Invisible characters a reader cannot see and a model reads: Unicode tags, zero-width and bidi controls. */
 export const HIDDEN = /[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}\uFE00-\uFE0F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2028\u2029\uFEFF\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u3164\uFFA0]/u;
 export const stripHidden = (t: string): string => t.replace(new RegExp(HIDDEN.source, 'gu'), '');
 
-/** Decodes HTML character references, so an encoded scheme ("https&#58;//") is seen for what a renderer makes of it. */
 export function decodeEntities(t: string): string {
   const named: Record<string, string> = { colon: ':', sol: '/', period: '.', lpar: '(', rpar: ')', lsqb: '[', rsqb: ']', lbrack: '[', rbrack: ']', excl: '!', quot: '"', apos: "'", amp: '&', lt: '<', gt: '>', nbsp: ' ', tab: ' ', newline: ' ' };
   let out = t;
@@ -20,10 +15,8 @@ export function decodeEntities(t: string): string {
 }
 const safeChar = (n: number) => (n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '');
 
-/** Bare domains Slack may turn into links: a dotted host followed by a path, or ending in a common top-level domain. */
 const BARE = /\b(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}(?=\/)[^\s<>"'`)\]]{0,2000}|\b(?:[a-z0-9-]{1,63}\.){1,8}(?:com|net|org|io|ai|co|dev|app|xyz|me|info|biz|example|link|site|online|top|ru|cn)\b/gi;
 
-/** Replaces every URL whose host is not on the allowlist (or a subdomain of one) with "[link removed]". */
 export function scrubLinks(text: string, allow: string[]): string {
   return text.replace(URL_RE, (u) => (allowedUrl(u, allow) ? u : '[link removed]'))
     .replace(BARE, (u, at: number, all: string) => (all[at - 1] === '/' || all.slice(Math.max(0, at - 3), at) === '://' || allowedUrl(`https://${u}`, allow) ? u : '[link removed]'));
@@ -38,7 +31,6 @@ export function allowedUrl(u: string, allow: string[]): boolean {
   return allow.some((a) => host === a || host.endsWith(`.${a}`));
 }
 
-/** The hosts of every http(s) URL in a text, lower case, sorted, once each. */
 export function linkHosts(text: string): string[] {
   const out = new Set<string>();
   for (const m of text.matchAll(/\bhttps?:\/\/[^\s<>"'`)\]]+/gi)) {
@@ -49,11 +41,8 @@ export function linkHosts(text: string): string[] {
 
 export const cut = (t: string, n: number): string => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
 
-/** Model or repository text, made safe for a Slack post. */
-/** Model or repository text, made safe for a Slack post. It cuts first, so no pattern ever runs over a long text. */
 export const fromModel = (t: unknown, allow: string[], n = 1200): string => esc(cut(scrubLinks(stripHidden(decodeEntities(cut(String(t ?? ''), n * 2))).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ''), allow), n));
 
-/** Base units, as a decimal string, to the token's display form: "3000000" with 6 decimals is "3.00". Exact, no float. */
 export function units(base: string, decimals: number): string {
   if (!/^\d+$/.test(base)) throw new Error('amount must be base units as a decimal string');
   const n = BigInt(base);
@@ -63,7 +52,6 @@ export function units(base: string, decimals: number): string {
   return `${n / d}.${frac}`;
 }
 
-/** The display form back to base units: "2.5 tUSDC" with 6 decimals is "2500000". Null when the text is not an exact amount. */
 export function toBase(text: string, decimals: number): string | null {
   const m = /^(\d{1,30})(?:\.(\d{1,30}))?(?:\s+[A-Za-z]{2,12})?$/.exec(text.trim());
   if (!m) return null;

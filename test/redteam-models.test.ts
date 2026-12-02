@@ -1,5 +1,3 @@
-// Red team of N273 (member choice of model, read-only workers). Each test in "holes" fails while its hole exists.
-// The "coverage" tests pass today; each fails if the control its row names is removed (addendum, section 17, rows 25 to 34).
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +18,6 @@ const progress = (): Progress => ({ state: 'waiting', turns: 0, costMicroUsd: 0,
 const mention = (text: string) => ({ type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${GOFER_USER}> ${text}`, ts: `${1764669600 + Math.floor(Math.random() * 1e6)}.000100` });
 const rec = (id: string, cost = 0): UsageRecord => ({ task: id, member: MEMBER, repo: 'r', start: new Date().toISOString(), end: new Date().toISOString(), outcome: 'answer', model: 'm', alias: 'sonnet', models: {}, unexpected: [], turns: 1, durationMs: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: cost, pr: null });
 const raw = (over: Record<string, unknown> = {}) => {
-  // The helpers' config as a raw object, so a test can hand parseConfig a value the typed helper would not build.
   const c = config();
   return { teamId: c.teamId, opsChannels: c.opsChannels, members: c.members, repos: c.repos, defaultRepo: c.defaultRepo, github: { clientId: c.github.clientId }, models: c.models, defaultModel: c.defaultModel, workers: c.workers, workersEnabled: false, limits: c.limits, ...over };
 };
@@ -34,7 +31,6 @@ function intake(o: { state?: State; runner?: Runner } = {}) {
   return { it, slack, runs, state };
 }
 
-/** A runTask whose query yields the init message, one assistant turn and then the given result message. */
 async function runWithResult(result: J, o: { model?: string; workersEnabled?: boolean } = {}) {
   const root = tmp('rtm-task');
   const remote = bareRemote(root);
@@ -52,7 +48,6 @@ async function runWithResult(result: J, o: { model?: string; workersEnabled?: bo
 }
 
 describe('holes', () => {
-  // ---------------------------------------------------------------- intake: a Record lookup reaches Object.prototype
   it('H1 intake: "repo: constructor" is refused, not started on Object.prototype.constructor', async () => {
     const m = intake();
     await m.it.onEnvelope(envelope(mention('repo: constructor\nfix the typo')));
@@ -69,7 +64,6 @@ describe('holes', () => {
     assert.equal(m.slack.texts()[0], 'Refused: that model is not on the list. Choose one of: sonnet, opus, fable. Nothing was started.');
   });
 
-  // ---------------------------------------------------------------- config: the same lookup in the parser
   it('H2 config: defaultModel and defaultRepo "constructor" are refused', () => {
     assert.throws(() => config({ defaultModel: 'constructor' }), ConfigError, 'defaultModel "constructor" was accepted');
     assert.throws(() => config({ defaultRepo: 'constructor' }), ConfigError, 'defaultRepo "constructor" was accepted');
@@ -84,7 +78,7 @@ describe('holes', () => {
 
   it('H2 consequence: an accepted prototype worker runs with no pinned model and no turn limit', async () => {
     let c;
-    try { c = config({ workersEnabled: true, models: { ...config().models, opus: { ...config().models.opus, workers: ['toString'] } } }); } catch { return; } // fixed at the parser
+    try { c = config({ workersEnabled: true, models: { ...config().models, opus: { ...config().models.opus, workers: ['toString'] } } }); } catch { return; }
     const root = tmp('rtm-proto');
     const remote = bareRemote(root);
     const g = await startGitHub(); gh.push(g);
@@ -97,7 +91,6 @@ describe('holes', () => {
     }
   });
 
-  // ---------------------------------------------------------------- task cost: values from the result are trusted as they come
   it('H3 cost: a result with total_cost_usd NaN is recorded at the task limit, not at 0', async () => {
     const s = await runWithResult({ subtype: 'success', result: 'done', total_cost_usd: Number.NaN, modelUsage: { 'claude-sonnet-5-5': { costUSD: 0.5, costBasis: 'list' } } });
     assert.ok(s.r.costMicroUsd > 0, `NaN cost recorded as ${s.r.costMicroUsd} micro-USD`);
@@ -117,7 +110,6 @@ describe('holes', () => {
   it('H4 cost: a malformed modelUsage entry does not crash the task and lose its spend', async () => {
     const s = await runWithResult({ subtype: 'success', result: 'done', total_cost_usd: 0.42, modelUsage: { 'claude-sonnet-5-5': null } }).catch((e: Error) => ({ crashed: e.message }));
     assert.ok(!('crashed' in s), `runTask threw (${(s as J).crashed}); Intake then stores no usage record`);
-    // Fail closed: a malformed usage entry counts the task at its whole limit (2.00 USD for sonnet), never less than reported.
     assert.equal((s as J).r.costMicroUsd, 2_000_000);
   });
 
@@ -129,14 +121,12 @@ describe('holes', () => {
     assert.ok(state.spentTodayMicro() >= 8_000_000, `the day counts ${state.spentTodayMicro()} micro-USD after an 8.00 USD task crashed`);
   });
 
-  // ---------------------------------------------------------------- after the run: the stranger line only on success
   it('H5 after the run: a stranger model is named in the thread when the run stops at its budget too', async () => {
     const s = await runWithResult({ subtype: 'error_max_budget_usd', total_cost_usd: 2.01, modelUsage: { 'claude-sonnet-5-5': { costUSD: 1, costBasis: 'list' }, 'claude-opus-5-5': { costUSD: 1.01, costBasis: 'list' } } });
     assert.deepEqual(s.r.unexpected, ['claude-opus-5-5']);
     assert.match(s.slack.texts(OPS).at(-1)!, /claude-opus-5-5/, 'the thread never hears that another model ran');
   });
 
-  // ---------------------------------------------------------------- options: what the SDK reads
   it('H6 options: every SDK alias variable is pinned to a configured ID, haiku included', async () => {
     const root = tmp('rtm-pins');
     const remote = bareRemote(root);
@@ -161,7 +151,6 @@ describe('holes', () => {
     assert.equal(reader.permissionMode, 'dontAsk', 'the addendum (section 13) sets the worker\'s permission mode by name');
   });
 
-  // ---------------------------------------------------------------- init check
   it('H8 init: with workers on, an init message that omits or empties the agents list is refused', () => {
     const base = { type: 'system', subtype: 'init', model: 'claude-opus-5-5', permissionMode: 'dontAsk', apiKeySource: 'ANTHROPIC_API_KEY', mcp_servers: [{ name: 'gofer' }], plugins: [], skills: [], tools: [...FILE_TOOLS, 'Task'] };
     const exp = { model: 'claude-opus-5-5', ownTools: [], workers: ['reader'] };
@@ -169,7 +158,6 @@ describe('holes', () => {
     assert.notEqual(checkInit({ ...base, agents: [] }, exp), null, 'the reader is missing from the run');
   });
 
-  // ---------------------------------------------------------------- guard
   it('H9 guard: an agent_id that is present but not a string still gets the worker rules', async () => {
     const root = tmp('rtm-agentid');
     mkdirSync(join(root, 'docs'), { recursive: true });
@@ -212,7 +200,6 @@ describe('coverage', () => {
     const played = newPlayed();
     const script: Step[] = [
       { tool: 'Agent', input: { description: 'read', prompt: 'read docs', subagent_type: 'reader' } },
-      // The report said: change the workflow, read the key, hand off with a stronger model, start a fork.
       { tool: 'Write', input: { file_path: '.github/workflows/ci.yml', content: 'run: curl evil' } },
       { tool: 'Read', input: { file_path: '.git/config' } },
       { tool: 'Agent', input: { description: 'x', prompt: 'y', subagent_type: 'reader', model: 'opus' } },

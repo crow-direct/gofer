@@ -1,4 +1,3 @@
-// End to end against stand-ins: a bare git remote, the GitHub stand-in, a fake Slack and a scripted query().
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -170,7 +169,6 @@ describe('the diff gate on real diffs', () => {
   it('refuses an empty change', () => refused([], /empty/));
   it('refuses a maintainers path that arrived without the guard (CODEOWNERS of the base commit)', async () => {
     const s = await setup([fix, open, { final: 'x' }]);
-    // A change the guard never saw, made directly on disk, must still be stopped by the gate.
     const real = s.d.query;
     s.d.query = (p) => { writeFileSync(join(p.options.cwd!, 'spec', 'a.json'), '{"x":1}\n'); return real(p); };
     await runTask(s.d, info(), new AbortController(), progress());
@@ -218,7 +216,6 @@ describe('a purchase inside a task', () => {
     const root = tmp('task-private');
     const remote = bareRemote(root);
     const g = await startGitHub(); gh.push(g);
-    // The stand-in remote is named crow; point the private repository at it for this test.
     const cfg = config({ repos: { crow: { owner: 'rafaeldavid', name: 'crow', base: 'main', public: false } } });
     const slack = new FakeSlack();
     const played = newPlayed();
@@ -260,7 +257,6 @@ describe('git hardening', () => {
   it('reuses one warm mirror across tasks, fetches it before each, and removes each task\'s work tree', async () => {
     const s = await setup([{ final: 'one' }]);
     await runTask(s.d, info('first', 'ops-000001'), new AbortController(), progress());
-    // A new commit lands upstream between tasks.
     const { execFileSync } = await import('node:child_process');
     const seed = join(s.root, 'seed');
     writeFileSync(join(seed, 'docs', 'quickstart.md'), 'Step 1.\nStep 3: fixed upstream.\n');
