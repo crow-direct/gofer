@@ -112,7 +112,7 @@ describe('member choice of model', () => {
     assert.equal(s.r.costMicroUsd, 2_000_000);
   });
 
-  it('a run with no result is charged at the alias\'s output price, capped at its limit', async () => {
+  it('a run with no result is charged by token type at the alias\'s prices, capped at its limit', async () => {
     const root = tmp('models-noresult');
     const remote = bareRemote(root);
     const g = await startGitHub(); gh.push(g);
@@ -127,7 +127,7 @@ describe('member choice of model', () => {
     })();
     const d = deps(root, { slack: new FakeSlack(), gh: g, gitBase: remote.gitBase, query: query as any, config: c });
     const r = await runTask(d, taskInfo(c, { model: 'opus' }), abort, p);
-    assert.equal(r.costMicroUsd, 2_000_000, '100,000 tokens at 20.00 USD per million');
+    assert.equal(r.costMicroUsd, 400_000, '100,000 input tokens at 4.00 USD per million (opus input, one fifth of its output price)');
   });
 });
 
@@ -242,5 +242,22 @@ describe('the real init message of SDK 0.3.327 (measured on the machine, 2026-12
     const o = buildOptions({ worktree: '/w', limits: c.limits, model: c.models.sonnet!, workers: {}, pins: {}, anthropicKey: 'k', home: '/h', claudeConfig: '/c', server: {} as any, ownTools: [], hook: async () => ({}), onSwitch: () => {}, abort: new AbortController(), catalogue: null });
     assert.deepEqual((o.settings as any).enabledPlugins, { 'cc-plugin-agents-md@builtin': false, 'cc-plugin-privacy@builtin': false, 'cc-plugin-plugin-authoring@builtin': false });
     assert.equal(o.env!.CLAUDE_CODE_DISABLE_BUNDLED_SKILLS, '1');
+  });
+});
+
+describe('the estimate for a stopped run (live, 2026-12-02: ops-000006 was charged its full 2.00 USD)', () => {
+  it('counts each model message once and prices cache reads at a tenth of input', async () => {
+    const { estimateMicroUsd, sumTokens } = await import('../src/task.ts');
+    const byMessage = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();
+    for (let i = 0; i < 23; i++) byMessage.set(`m${Math.floor(i / 2)}`, { input: 10, output: 200, cacheRead: 20_000, cacheWrite: 0 });
+    const t = sumTokens(byMessage);
+    assert.deepEqual(t, { input: 120, output: 2400, cacheRead: 240_000, cacheWrite: 0 });
+    assert.equal(estimateMicroUsd(t, { inputCentsPerMTok: 200, outputCentsPerMTok: 1000 }), 72_240, 'about 0.07 USD, not the 2.00 USD cap');
+  });
+
+  it('defaults the input price to a fifth of the output price, and takes one from the config', () => {
+    assert.equal(config().models.sonnet!.inputCentsPerMTok, 200);
+    const c = config({ models: { ...config().models, sonnet: { id: 'claude-sonnet-5-5', effort: 'medium', maxCostCents: 200, outputCentsPerMTok: 1000, inputCentsPerMTok: 300 } } });
+    assert.equal(c.models.sonnet!.inputCentsPerMTok, 300);
   });
 });

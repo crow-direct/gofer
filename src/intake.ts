@@ -156,7 +156,7 @@ export class Intake {
     if (!job) { await this.reply(channel, thread, say.noTask); return; }
     if (command === 'status') {
       const where = job === this.running ? job.progress.state : `waiting as number ${this.waiting.indexOf(job) + 1}`;
-      await this.reply(channel, thread, say.status(job.info.id, where, job.progress.turns, job.progress.costMicroUsd, job.progress.since));
+      await this.reply(channel, thread, say.status(job.info.id, where, job.progress.turns, job.progress.tokens, job.progress.since));
       return;
     }
     if (job === this.running) {

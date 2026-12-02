@@ -82,5 +82,5 @@ export const say = {
   restarted: 'Stopped: the agent restarted during this task. Nothing was pushed.',
   noTask: 'No task runs in this thread.',
   stoppedWaiting: (id: string) => `Stopped: task ${id} was waiting and will not run. Nothing was pushed.`,
-  status: (id: string, state: string, turns: number, micro: number, since: number) => `Task ${id}: ${state}. ${turns} turns and ${usdMicro(micro)} (estimate) so far, since ${hhmm(since)} UTC.`,
+  status: (id: string, state: string, turns: number, tokens: number, since: number) => `Task ${id}: ${state}. ${turns} turns and ${thousands(tokens)} tokens so far, since ${hhmm(since)} UTC; the cost follows when it ends.`,
 };

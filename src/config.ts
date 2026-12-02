@@ -22,6 +22,7 @@ export interface ModelConfig {
   effort: Effort;
   maxCostCents: number;
   outputCentsPerMTok: number;
+  inputCentsPerMTok: number;
   workers: string[];
 }
 
@@ -151,6 +152,7 @@ export function parseConfig(raw: unknown): Config {
       effort: effortOf(m?.effort, `models.${alias}.effort`),
       maxCostCents: int(m?.maxCostCents, `models.${alias}.maxCostCents`, 1, 100_000),
       outputCentsPerMTok: int(m?.outputCentsPerMTok, `models.${alias}.outputCentsPerMTok`, 1, 1_000_000),
+      inputCentsPerMTok: m?.inputCentsPerMTok === undefined ? Math.ceil(int(m?.outputCentsPerMTok, `models.${alias}.outputCentsPerMTok`, 1, 1_000_000) / 5) : int(m.inputCentsPerMTok, `models.${alias}.inputCentsPerMTok`, 1, 1_000_000),
       workers: ws as string[],
     };
   }
