@@ -1,0 +1,135 @@
+import { readFileSync, statSync } from 'node:fs';
+
+export interface RepoConfig { owner: string; name: string; base: string; public: boolean }
+
+export interface BuyConfig {
+  channel: string;
+  crowBotUserId: string;
+  crowBotId: string;
+  token: { symbol: string; decimals: number };
+  maxPricePerRequest: string;
+  maxPerTask: number;
+  maxPerDay: number;
+  waitSec: number;
+  inPrivateRepoTasks: boolean;
+  catalogue: string;
+}
+
+export interface Limits {
+  model: string;
+  effort: 'low' | 'medium' | 'high';
+  maxTurns: number;
+  maxCostCents: number;
+  maxWallSec: number;
+  maxCostCentsPerDay: number;
+  maxTaskChars: number;
+  queue: number;
+}
+
+export interface Config {
+  teamId: string;
+  opsChannels: string[];
+  members: string[];
+  repos: Record<string, RepoConfig>;
+  defaultRepo: string;
+  github: { clientId: string; botName: string; botEmail: string };
+  buy: BuyConfig | null;
+  limits: Limits;
+  linkAllowlist: string[];
+}
+
+export class ConfigError extends Error {}
+
+const TEAM = /^T[A-Z0-9]{6,}$/;
+const CHANNEL = /^[CG][A-Z0-9]{6,}$/;
+const USER = /^[UW][A-Z0-9]{6,}$/;
+const BOT = /^B[A-Z0-9]{6,}$/;
+const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
+const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const MODEL = /^claude-[a-z0-9-]+$/;
+
+const fail = (why: string): never => { throw new ConfigError(`config: ${why}`); };
+const int = (v: unknown, name: string, min: number, max: number): number => {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) fail(`${name} must be a whole number from ${min} to ${max}`);
+  return v as number;
+};
+const str = (v: unknown, name: string, re: RegExp): string => {
+  if (typeof v !== 'string' || !re.test(v)) fail(`${name} is missing or malformed`);
+  return v as string;
+};
+const list = (v: unknown, name: string, re: RegExp, min = 1): string[] => {
+  if (!Array.isArray(v) || v.length < min) fail(`${name} must list at least ${min} value${min === 1 ? '' : 's'}`);
+  return (v as unknown[]).map((x, i) => str(x, `${name}[${i}]`, re));
+};
+
+export function parseConfig(raw: unknown): Config {
+  const c = raw as Record<string, any>;
+  if (!c || typeof c !== 'object') fail('the file is not a JSON object');
+  const teamId = str(c.teamId, 'teamId', TEAM);
+  const opsChannels = list(c.opsChannels, 'opsChannels', CHANNEL);
+  if (Array.isArray(c.members) && c.members.some((m: unknown) => typeof m === 'string' && BOT.test(m))) fail('members must be people (U… IDs); a bot can never give Gofer a task');
+  const members = list(c.members, 'members', USER);
+  if (!c.repos || typeof c.repos !== 'object') fail('repos is missing');
+  const repos: Record<string, RepoConfig> = {};
+  for (const [key, r] of Object.entries(c.repos as Record<string, any>)) {
+    str(key, 'a repos key', /^[a-z0-9-]{1,40}$/);
+    if (typeof r?.public !== 'boolean') fail(`repos.${key}.public must be true or false`);
+    repos[key] = { owner: str(r.owner, `repos.${key}.owner`, NAME), name: str(r.name, `repos.${key}.name`, NAME), base: str(r.base, `repos.${key}.base`, /^[A-Za-z0-9._/-]{1,100}$/), public: r.public };
+  }
+  if (Object.keys(repos).length === 0) fail('repos must list at least one repository');
+  const defaultRepo = str(c.defaultRepo, 'defaultRepo', /^[a-z0-9-]{1,40}$/);
+  if (!repos[defaultRepo]) fail('defaultRepo must be a key of repos');
+  const github = {
+    clientId: str(c.github?.clientId, 'github.clientId', /^(Iv[0-9a-zA-Z.]{4,40}|[0-9]{1,12})$/),
+    botName: str(c.github?.botName ?? 'gofer[bot]', 'github.botName', /^[a-z0-9-]{1,34}\[bot\]$/),
+    botEmail: str(c.github?.botEmail ?? 'gofer[bot]@users.noreply.github.com', 'github.botEmail', /^[0-9+]*[a-z0-9-]{1,34}\[bot\]@users\.noreply\.github\.com$/),
+  };
+  let buy: BuyConfig | null = null;
+  if (c.buy) {
+    const b = c.buy;
+    const decimals = int(b.token?.decimals, 'buy.token.decimals', 0, 30);
+    buy = {
+      channel: str(b.channel, 'buy.channel', CHANNEL),
+      crowBotUserId: str(b.crowBotUserId, 'buy.crowBotUserId', USER),
+      crowBotId: b.crowBotId === undefined || b.crowBotId === '' ? '' : str(b.crowBotId, 'buy.crowBotId', BOT),
+      token: { symbol: str(b.token?.symbol, 'buy.token.symbol', /^[A-Za-z]{2,12}$/), decimals },
+      maxPricePerRequest: str(b.maxPricePerRequest, 'buy.maxPricePerRequest (base units, a decimal string)', /^(0|[1-9][0-9]{0,30})$/),
+      maxPerTask: int(b.maxPerTask, 'buy.maxPerTask', 0, 10),
+      maxPerDay: int(b.maxPerDay, 'buy.maxPerDay', 0, 1000),
+      waitSec: int(b.waitSec, 'buy.waitSec', 10, 100),
+      inPrivateRepoTasks: b.inPrivateRepoTasks === true,
+      catalogue: typeof b.catalogue === 'string' && b.catalogue.length <= 2000 && !/[<>`{}]/.test(b.catalogue) ? b.catalogue : fail('buy.catalogue must be plain text of 2,000 characters or fewer'),
+    };
+    if (opsChannels.includes(buy.channel)) fail('buy.channel must not be an ops channel');
+  }
+  const l = c.limits ?? {};
+  const effort = l.effort ?? 'medium';
+  if (!['low', 'medium', 'high'].includes(effort)) fail('limits.effort must be low, medium or high');
+  if (typeof l.model !== 'string' || !MODEL.test(l.model) || /latest/.test(l.model)) fail('limits.model must be a pinned model ID, never an alias or latest');
+  const limits: Limits = {
+    model: l.model,
+    effort,
+    maxTurns: int(l.maxTurns, 'limits.maxTurns', 1, 500),
+    maxCostCents: int(l.maxCostCents, 'limits.maxCostCents', 1, 100_000),
+    maxWallSec: int(l.maxWallSec, 'limits.maxWallSec', 30, 86_400),
+    maxCostCentsPerDay: int(l.maxCostCentsPerDay, 'limits.maxCostCentsPerDay', 1, 1_000_000),
+    maxTaskChars: int(l.maxTaskChars, 'limits.maxTaskChars', 1, 40_000),
+    queue: int(l.queue, 'limits.queue', 0, 100),
+  };
+  const linkAllowlist = list(c.linkAllowlist ?? ['github.com'], 'linkAllowlist', HOST);
+  return { teamId, opsChannels, members, repos, defaultRepo, github, buy, limits, linkAllowlist };
+}
+
+/** Refuses a file that group or others can read: the config names IDs only, but its mode is the habit the key file needs too. */
+export function assertPrivateFile(path: string, what: string): void {
+  let mode: number;
+  try { mode = statSync(path).mode; } catch { throw new ConfigError(`${what} not found at ${path}`); }
+  if ((mode & 0o077) !== 0) throw new ConfigError(`${what} at ${path} is readable by group or others; run: chmod 600 "${path}"`);
+}
+
+export function readConfig(path: string): Config {
+  assertPrivateFile(path, 'the config');
+  let raw: unknown;
+  try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch { throw new ConfigError(`config: ${path} is not valid JSON`); }
+  return parseConfig(raw);
+}
