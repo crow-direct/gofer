@@ -64,3 +64,18 @@ describe('the machine', () => {
     assert.equal(order.at(-1), 'after stale');
   });
 });
+
+describe('kept task folders', () => {
+  it('the mirror timer removes task folders older than 7 days and leaves newer ones and other names', async () => {
+    const { pruneWork } = await import('../src/main.ts');
+    const dir = tmp('machine-prune');
+    for (const n of ['ops-000001', 'ops-000002', 'mirrors-not-a-task']) mkdirSync(join(dir, n));
+    const old = (Date.now() - 8 * 86_400_000) / 1000;
+    utimesSync(join(dir, 'ops-000001'), old, old);
+    utimesSync(join(dir, 'mirrors-not-a-task'), old, old);
+    assert.deepEqual(pruneWork(dir), ['ops-000001']);
+    assert.equal(existsSync(join(dir, 'ops-000001')), false);
+    assert.equal(existsSync(join(dir, 'ops-000002')), true);
+    assert.equal(existsSync(join(dir, 'mirrors-not-a-task')), true);
+  });
+});

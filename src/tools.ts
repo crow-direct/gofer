@@ -60,7 +60,7 @@ export function prBody(c: { task: TaskInfo; config: Config; gate: GateResult; us
   const ticket = ticketOf(c.task.text);
   const head = [
     `> Written by Gofer, Crow's ops agent (a GitHub App, not a person), for Slack member ${c.task.member} in task ${c.task.id}. A maintainer reviews and merges; the agent never does.`,
-    `> Model ${c.task.modelAlias} (${c.task.model.id}), chosen by the member or the default, ${c.usage.turns} turns, ${c.usage.tokens.toLocaleString('en-US')} tokens, ${usdMicro(c.usage.costMicroUsd)} (estimate) at the time of opening.`,
+    `> Model ${c.task.modelAlias} (${c.task.model.id}), chosen by the member or the default, ${c.usage.turns} turns, ${c.usage.tokens.toLocaleString('en-US')} tokens when the pull request opened. The run's cost is in the Slack thread.`,
     `> Changed paths: ${c.gate.paths.map((p) => `\`${p.replace(/`/g, '')}\``).join(', ')}.`,
     `> New link hosts in the diff: ${c.gate.newHosts.length ? c.gate.newHosts.join(', ') : 'none'}.`,
     '',
