@@ -40,7 +40,8 @@
       "id": "claude-sonnet-5-5",
       "effort": "medium",
       "maxCostCents": 200,
-      "outputCentsPerMTok": 1000
+      "outputCentsPerMTok": 1000,
+      "inputCentsPerMTok": 200
     },
     "opus": {
       "id": "claude-opus-5-5",
@@ -49,7 +50,8 @@
       "outputCentsPerMTok": 2000,
       "workers": [
         "reader"
-      ]
+      ],
+      "inputCentsPerMTok": 400
     },
     "fable": {
       "id": "claude-fable-5-2",
@@ -58,7 +60,8 @@
       "outputCentsPerMTok": 4000,
       "workers": [
         "reader"
-      ]
+      ],
+      "inputCentsPerMTok": 800
     }
   },
   "defaultModel": "sonnet",

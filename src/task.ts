@@ -30,7 +30,20 @@ export interface Deps {
   now?: () => number;
 }
 
-export interface Progress { state: string; turns: number; costMicroUsd: number; since: number; stoppedBy: string | null; stopAt: number | null; reason: string | null; tokens: number }
+export interface TokenCounts { input: number; output: number; cacheRead: number; cacheWrite: number }
+
+export interface Progress { state: string; turns: number; costMicroUsd: number; since: number; stoppedBy: string | null; stopAt: number | null; reason: string | null; tokens: number; byMessage?: Map<string, TokenCounts> }
+
+export function sumTokens(byMessage: Map<string, TokenCounts>): TokenCounts {
+  const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const u of byMessage.values()) { t.input += u.input; t.output += u.output; t.cacheRead += u.cacheRead; t.cacheWrite += u.cacheWrite; }
+  return t;
+}
+
+export function estimateMicroUsd(t: TokenCounts, prices: { inputCentsPerMTok: number; outputCentsPerMTok: number }): number {
+  const cents = t.input * prices.inputCentsPerMTok + t.output * prices.outputCentsPerMTok + (t.cacheRead * prices.inputCentsPerMTok) / 10 + (t.cacheWrite * prices.inputCentsPerMTok * 5) / 4;
+  return Math.ceil(cents / 100);
+}
 
 export const taskPrompt = (t: TaskInfo) => `<task id="${t.id}" repo="${t.repo.owner}/${t.repo.name}" asked_by="${t.member}">\n${t.text.replace(/<\/?task\b/gi, (m) => m.replace('<', '&lt;'))}\n</task>`;
 
@@ -96,7 +109,14 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
         if (bad) { progress.reason = `init: ${bad}`; d.log('init.refused', { task: t.id, why: bad }); abort.abort(); break; }
         continue;
       }
-      if (m.type === 'assistant') { if (!m.parent_tool_use_id) progress.turns += 1; const u = m.message?.usage ?? {}; progress.tokens += (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0); }
+      if (m.type === 'assistant') {
+        if (!m.parent_tool_use_id) progress.turns += 1;
+        const u = m.message?.usage ?? {};
+        const byMessage = progress.byMessage ?? (progress.byMessage = new Map());
+        byMessage.set(String(m.message?.id ?? m.uuid ?? `n${byMessage.size}`), { input: Number(u.input_tokens) || 0, output: Number(u.output_tokens) || 0, cacheRead: Number(u.cache_read_input_tokens) || 0, cacheWrite: Number(u.cache_creation_input_tokens) || 0 });
+        const t = sumTokens(byMessage);
+        progress.tokens = t.input + t.output + t.cacheRead + t.cacheWrite;
+      }
       if (m.type === 'result') {
         result = m;
         const usd = Number(m.total_cost_usd);
@@ -112,7 +132,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
   if (!result && workerNames.length > 0 && progress.tokens > 0) {
     progress.costMicroUsd = Math.max(progress.costMicroUsd, limitMicro);
   } else if (!result && progress.tokens > 0) {
-    progress.costMicroUsd = Math.max(progress.costMicroUsd, Math.min(Math.ceil((progress.tokens * t.model.outputCentsPerMTok) / 100), limitMicro));
+    progress.costMicroUsd = Math.max(progress.costMicroUsd, Math.min(estimateMicroUsd(sumTokens(progress.byMessage ?? new Map()), t.model), limitMicro));
   }
   const usage = result?.modelUsage && typeof result.modelUsage === 'object' ? result.modelUsage as Record<string, any> : {};
   const ran = Object.entries(usage).filter(([, u]) => u && typeof u === 'object');

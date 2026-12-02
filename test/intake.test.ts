@@ -115,7 +115,7 @@ describe('intake', () => {
     const first = mention('long task');
     await m.intake.onEnvelope(envelope(first));
     await m.intake.onEnvelope(envelope(mention('status', { thread_ts: first.ts, ts: `${Number(first.ts) + 1}` })));
-    assert.match(m.slack.texts().at(-1)!, /^Task ops-000001: running\. 0 turns and 0\.00 USD \(estimate\) so far/);
+    assert.match(m.slack.texts().at(-1)!, /^Task ops-000001: running\. 0 turns and 0 tokens so far, since \d\d:\d\d UTC; the cost follows when it ends\.$/);
     await m.intake.onEnvelope(envelope(mention('stop', { thread_ts: first.ts, ts: `${Number(first.ts) + 2}`, user: 'U0STRANGER1' })));
     assert.equal(seen!.stoppedBy, null, 'a non-member cannot stop a task');
     await m.intake.onEnvelope(envelope(mention('stop', { thread_ts: first.ts, ts: `${Number(first.ts) + 3}` })));
