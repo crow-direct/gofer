@@ -17,19 +17,14 @@ export interface BuyConfig {
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-/** One model a member may pick, by its alias. The config is the allowlist; the host always passes the pinned ID. */
 export interface ModelConfig {
   id: string;
   effort: Effort;
-  /** This model's limit per task, in whole US cents. */
   maxCostCents: number;
-  /** The output price, in whole US cents per million tokens; the fallback estimate when a run ends without a result. */
   outputCentsPerMTok: number;
-  /** Worker names this model may hand steps to. Empty: no Agent tool in its runs. */
   workers: string[];
 }
 
-/** A read-only worker on an Anthropic model (addendum, section 13). The host builds its definition. */
 export interface WorkerConfig { provider: 'anthropic'; id: string; effort: Effort; maxTurns: number }
 
 export interface Limits {
@@ -51,7 +46,6 @@ export interface Config {
   models: Record<string, ModelConfig>;
   defaultModel: string;
   workers: Record<string, WorkerConfig>;
-  /** Off until the live gate of the addendum's section 13 passes: a guard denial with an agent_id, and a cost stop while a worker runs. */
   workersEnabled: boolean;
   limits: Limits;
   linkAllowlist: string[];
@@ -67,7 +61,6 @@ const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const MODEL = /^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-/** Names that move with each release. A pinned ID is never one of these, and never holds "latest". */
 const MOVING = /latest|^(?:claude-)?(?:sonnet|opus|haiku|fable)$|^claude-(?:sonnet|opus|haiku|fable)-latest$/;
 const pinned = (v: unknown, name: string): string => {
   if (typeof v !== 'string' || !MODEL.test(v) || MOVING.test(v)) fail(`${name} must be a pinned model ID such as claude-sonnet-5-5, never an alias or latest`);
@@ -169,7 +162,6 @@ export function parseConfig(raw: unknown): Config {
   return { teamId, opsChannels, members, repos, defaultRepo, github, buy, models, defaultModel, workers, workersEnabled, limits, linkAllowlist };
 }
 
-/** Refuses a file that group or others can read: the config names IDs only, but its mode is the habit the key file needs too. */
 export function assertPrivateFile(path: string, what: string): void {
   let mode: number;
   try { mode = statSync(path).mode; } catch { throw new ConfigError(`${what} not found at ${path}`); }

@@ -1,5 +1,3 @@
-// Gofer's own tools: repo_diff, open_pr, ask_crow_to_buy (spec, sections 6, 9 and 10). They run in the host.
-// None takes a repository, a branch, a channel, a URL or a recipient: the host fixes those per task.
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { checkRequest, requestText, type BuyAnswer, type BuyWaiter } from './buy.ts';
@@ -26,9 +24,7 @@ export interface ToolContext {
   gitBase: string;
   log: Logger;
   usage: () => { turns: number; costMicroUsd: number; tokens: number };
-  /** Aborted by a member's stop or the wall-time limit. A tool already running checks it before each step that leaves the machine. */
   signal: AbortSignal;
-  /** Tool calls still running; the task waits for them before it reports. */
   inflight: Set<Promise<unknown>>;
   onPushed: (branch: string) => void;
   onPr: (pr: { number: number; url: string; gate: GateResult }) => void;
@@ -36,30 +32,24 @@ export interface ToolContext {
   onLateBuy: (answer: BuyAnswer) => void;
 }
 
-/** The tool definitions behind each server, so the tests' fake query can call the real handlers. */
 export const toolDefs = new WeakMap<object, any[]>();
 
 const reply = (v: unknown, isError = false) => ({ content: [{ type: 'text' as const, text: JSON.stringify(v) }], isError });
 
 const CONVENTIONAL = /^(feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert)(\([a-z0-9._/-]{1,40}\))?!?: [^\n]{3,90}$/;
 
-/** The branch Gofer pushes: ops-agent/<task>-<slug>, from the task ID and the first words of the member's text. */
 export function branchName(taskId: string, text: string): string {
   const slug = text.toLowerCase().replace(/<[^>]*>/g, ' ').split(/[^a-z0-9]+/).filter(Boolean).slice(0, 6).join('-').slice(0, 40).replace(/-+$/, '');
   return `ops-agent/${taskId}${slug ? `-${slug}` : ''}`;
 }
 
-/** The T-number the member named, or null. Only the member's text counts, never the model's. */
 export const ticketOf = (text: string): string | null => /\bT-(\d{2,5})\b/.exec(text)?.[0] ?? null;
 
-/** One line of model text for the pull request: decoded, invisible characters removed, no image, no HTML, no off-list link, no ping, no issue closing. */
 export const safeLine = (t: string, allow: string[]) => {
   let x = stripHidden(decodeEntities(t)).replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').replace(/`/g, "'");
   x = x.replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?/g, '[image removed]').replace(/^\s{0,3}\[[^\]]+\]:\s*\S+/g, '[reference removed]').replace(/<\/?[a-z!][^>]*>?/gi, '');
   x = scrubLinks(x, allow);
-  // Closing keywords followed by an issue or pull request reference go in a code span, so a merge closes nothing.
   x = x.replace(/\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b(?=\s*:?\s+(?:[\w./-]*#\d|https?:\/\/\S*\/(?:issues|pull)\/\d))/gi, '`$1`');
-  // A full-width at sign looks the same to a reader and pings nobody.
   x = x.replace(/@/g, '＠');
   return x;
 };

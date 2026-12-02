@@ -64,6 +64,20 @@ No session does these steps; they are Rafa's.
 11. **Register.** Add the three 1Password items to Crow's secrets register.
 12. **Live check.** Start with `run`, and follow the spec's live check (section 14) and `redteam/live.md`.
 
+## Why the code does what it does
+
+The code carries no comments (Crow's rule). The reasons live here.
+
+- **Two layers on every file call.** The guard (`src/guard.ts`) runs as the SDK's `PreToolUse` hook and answers deny or nothing; on nothing, the SDK's own permission rules decide. A hook that throws blocks the call (`onFailure: 'block'`).
+- **The git folder sits outside the work tree.** Each task's worktree is made from a mirror under `~/gofer/mirrors/`. The worktree's git folder path is read once, before the model runs, and passed by flag to every later git call, so a `.git` file the model writes changes nothing.
+- **Hardened git.** Every call runs with no hooks, no credential helper, no system or global config, HTTPS only and `core.symlinks=false`. The GitHub token reaches git only through an ask-pass helper and one process's environment.
+- **The subprocess environment is fixed.** It holds the model key, the proxy and the SDK's own switches; the Slack tokens and the GitHub App key stay in the host process.
+- **Costs fail closed.** A cost that is NaN, negative or infinite, a malformed usage entry, an unpriced model, a run with workers and no result, or a crash in the runner counts the task at its model's whole limit.
+- **The daily limit is a reservation.** A task starts only when the day's remainder covers its model's whole limit, so the day stays within its limit up to the SDK's estimate error.
+- **Lookups by member text use `Object.hasOwn`**, so `constructor` and other `Object.prototype` names are never a repository, model or worker.
+- **Any `agent_id`, of any type, means a worker,** so a malformed one gets the narrower rules.
+- **`src/slack.ts` and `src/socket.ts` come from `crow-slack-app`** at commit ea10242; keep them in step with that repository.
+
 ## Files
 
 | Path | What it holds |

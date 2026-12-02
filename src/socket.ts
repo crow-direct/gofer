@@ -1,4 +1,3 @@
-// Copied from rafaeldavid/crow-slack-app src/socket.ts at ea10242. Keep in step with that file.
 import type { SlackApi } from './slack.ts';
 
 type J = any;

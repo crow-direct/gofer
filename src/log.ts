@@ -1,7 +1,6 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Shapes of the secrets Gofer holds or might meet. A line that matches one is dropped. */
 export const SECRET_SHAPES: RegExp[] = [
   /xox[abposr]-[A-Za-z0-9-]{8,}/,
   /xapp-[A-Za-z0-9-]{8,}/,
@@ -16,7 +15,6 @@ export const looksSecret = (t: string): boolean => SECRET_SHAPES.some((r) => r.t
 
 export type Logger = (event: string, fields?: Record<string, unknown>) => void;
 
-/** JSON lines to a file and to standard error. A line shaped like a secret becomes a redaction notice. */
 export function makeLogger(file: string | null, echo = true): Logger {
   return (event, fields = {}) => {
     let line = JSON.stringify({ at: new Date().toISOString(), event, ...fields });
@@ -34,11 +32,8 @@ export interface UsageRecord {
   end: string;
   outcome: string;
   model: string;
-  /** The alias the member chose, or the default. */
   alias: string;
-  /** Estimated cost per model ID that ran, in micro-USD, from the result's modelUsage. */
   models: Record<string, number>;
-  /** Model IDs that ran but are neither the task's model nor one of its workers. */
   unexpected: string[];
   turns: number;
   durationMs: number;
@@ -52,7 +47,6 @@ export interface UsageRecord {
 
 const today = (now: number) => new Date(now).toISOString().slice(0, 10);
 
-/** The small state on disk: task counter, open tasks, usage records, purchase counts. No file holds a secret. */
 export class State {
   readonly dir: string;
   private readonly now: () => number;
@@ -83,7 +77,6 @@ export class State {
 
   addUsage(r: UsageRecord): void { appendFileSync(join(this.dir, 'usage.jsonl'), `${JSON.stringify(r)}\n`, { mode: 0o600 }); }
 
-  /** Today's model spend in micro-USD, from the usage records (UTC day). */
   spentTodayMicro(): number {
     const day = today(this.now());
     let sum = 0;
@@ -91,7 +84,7 @@ export class State {
     try { text = readFileSync(join(this.dir, 'usage.jsonl'), 'utf8'); } catch { return 0; }
     for (const line of text.split('\n')) {
       if (!line) continue;
-      try { const r = JSON.parse(line) as UsageRecord; if (r.end.slice(0, 10) === day) sum += r.costMicroUsd; } catch { /* a torn line counts as nothing */ }
+      try { const r = JSON.parse(line) as UsageRecord; if (r.end.slice(0, 10) === day) sum += r.costMicroUsd; } catch {  }
     }
     return sum;
   }
@@ -111,7 +104,6 @@ export class State {
   }
 }
 
-/** One instance per state folder. Returns a release function; throws when a live process holds the lock. */
 export function takeLock(dir: string): () => void {
   const path = join(dir, 'gofer.lock');
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -119,7 +111,7 @@ export function takeLock(dir: string): () => void {
       const fd = openSync(path, 'wx', 0o600);
       writeSync(fd, String(process.pid));
       closeSync(fd);
-      return () => { try { if (readFileSync(path, 'utf8') === String(process.pid)) unlinkSync(path); } catch { /* already gone */ } };
+      return () => { try { if (readFileSync(path, 'utf8') === String(process.pid)) unlinkSync(path); } catch {  } };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       const pid = Number(readFileSync(path, 'utf8'));

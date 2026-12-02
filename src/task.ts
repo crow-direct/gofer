@@ -1,4 +1,3 @@
-// One task: workspace, query(), reports, records (spec, section 4, "An engineering task").
 import { mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Options, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -32,7 +31,6 @@ export interface Deps {
 
 export interface Progress { state: string; turns: number; costMicroUsd: number; since: number; stoppedBy: string | null; stopAt: number | null; reason: string | null; tokens: number }
 
-/** The member's text inside the one block the host writes. A closing tag in the text cannot end the block early. */
 export const taskPrompt = (t: TaskInfo) => `<task id="${t.id}" repo="${t.repo.owner}/${t.repo.name}" asked_by="${t.member}">\n${t.text.replace(/<\/?task\b/gi, (m) => m.replace('<', '&lt;'))}\n</task>`;
 
 export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, progress: Progress): Promise<UsageRecord> {
@@ -53,7 +51,6 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const url = `${d.gitBase}/${t.repo.owner}/${t.repo.name}.git`;
     progress.state = 'preparing';
-    // A warm mirror per repository, fetched before each task; a fresh work tree per task.
     const mirror = join(d.dirs.mirrors, t.repo.owner, `${t.repo.name}.git`);
     if (t.repo.public) await syncMirror(d.git, url, t.repo.base, mirror);
     else await d.github.withToken(t.repo.owner, t.repo.name, { contents: 'read' }, (token) => syncMirror(d.git, url, t.repo.base, mirror, token));
@@ -74,13 +71,11 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
       onBuy: (asked, a) => void post(`Asked Crow to buy ${fromModel(asked.text.replace(/^<@[A-Z0-9]+> get me /, '').replace(/ Ref ops-\d+\.$/, ''), c.linkAllowlist, 300)} Thread: ${asked.link ?? `<#${c.buy!.channel}>`}. ${buyLine(a.state, a.amountBaseUnits, c)}`),
       onLateBuy: (a) => void post(buyLine(a.state, a.amountBaseUnits, c)),
     });
-    // Workers only when the config turns them on and this task's model lists them (addendum, section 13).
     const workers = c.workersEnabled ? Object.fromEntries(t.model.workers.map((w) => [w, c.workers[w]!])) : {};
     workerNames = Object.keys(workers);
     const hook = guard({ worktree: paths.workTree, maintainers, tools: [...FILE_TOOLS, ...names], workers: workerNames, agentCalls: { n: 0 }, maxAgentCalls: 6 },
       (tool, why, agentId) => d.log('guard.denied', { task: t.id, tool, why, ...(agentId ? { agentId } : {}) }));
     const catalogue = names.includes('mcp__gofer__ask_crow_to_buy') ? c.buy!.catalogue : null;
-    // Every SDK alias variable points at a configured ID; a family the config lacks falls back to the task's own model.
     const configured = [...Object.values(c.models).map((m) => m.id), ...Object.values(c.workers).map((w) => w.id)];
     const pinOf = (family: string) => configured.find((id) => id.startsWith(`claude-${family}-`)) ?? t.model.id;
     const options = buildOptions({
@@ -101,7 +96,6 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
       if (m.type === 'assistant') { if (!m.parent_tool_use_id) progress.turns += 1; const u = m.message?.usage ?? {}; progress.tokens += (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0); }
       if (m.type === 'result') {
         result = m;
-        // Fail closed: a cost that is not a finite, non-negative number counts at the task's whole limit.
         const usd = Number(m.total_cost_usd);
         progress.costMicroUsd = Number.isFinite(usd) && usd >= 0 ? Math.min(Math.round(usd * 1e6), 1e12) : t.model.maxCostCents * 10_000; progress.turns = Number(m.num_turns) || progress.turns; }
     }
@@ -110,17 +104,13 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
   } finally {
     clearTimeout(wall);
   }
-  // A tool call that started before a stop finishes (or refuses) before the task reports what was pushed.
   await Promise.race([Promise.allSettled([...inflight]), new Promise((ok) => setTimeout(ok, 60_000).unref())]);
   const limitMicro = t.model.maxCostCents * 10_000;
   if (!result && workerNames.length > 0 && progress.tokens > 0) {
-    // The stream does not carry a worker's usage, so a run with workers and no result counts at its full limit.
     progress.costMicroUsd = Math.max(progress.costMicroUsd, limitMicro);
   } else if (!result && progress.tokens > 0) {
-    // No result message, so no cost from the SDK: every token seen at this model's output price, capped at its task limit.
     progress.costMicroUsd = Math.max(progress.costMicroUsd, Math.min(Math.ceil((progress.tokens * t.model.outputCentsPerMTok) / 100), limitMicro));
   }
-  // After the run: every model that ran must be this task's model or one of its workers, and priced from a known table.
   const usage = result?.modelUsage && typeof result.modelUsage === 'object' ? result.modelUsage as Record<string, any> : {};
   const ran = Object.entries(usage).filter(([, u]) => u && typeof u === 'object');
   if (Object.keys(usage).length !== ran.length) progress.costMicroUsd = Math.max(progress.costMicroUsd, limitMicro);
@@ -190,4 +180,3 @@ export function buyLine(state: string, amount: string | null, c: Config): string
   if (state === 'not_bought') return 'Crow: not bought.';
   return 'Crow: no answer yet. The answer will follow here.';
 }
-
