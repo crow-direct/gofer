@@ -8,7 +8,6 @@ export interface GitEnv {
   home: string;
   askpass: string;
   protocol: 'https' | 'file';
-  /** The forward proxy on the machine, passed to git as HTTPS_PROXY. */
   proxy?: string;
 }
 
@@ -76,8 +75,6 @@ export async function syncMirror(env: GitEnv, url: string, branch: string, mirro
   await withLock(`${mirror}.lock`, () => syncMirrorUnlocked(env, url, branch, mirror, token));
 }
 
-/** One writer per mirror at a time: the timer and a task may both fetch. The lock is a folder; mkdir is atomic. A lock
- *  older than 10 min is taken as stale (a fetch has a 5 min limit). Waits up to 120 s. */
 export async function withLock<T>(lock: string, fn: () => Promise<T>): Promise<T> {
   mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
   const end = Date.now() + 120_000;

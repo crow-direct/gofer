@@ -50,7 +50,6 @@ function setup(configPath: string) {
   return { config, secrets, dirs, slack, github, git, proxy };
 }
 
-/** The machine's forward proxy: HTTPS_PROXY, and only a plain local address (the egress allowlist runs there). */
 export function proxyOf(env: NodeJS.ProcessEnv): string | undefined {
   const p = env.HTTPS_PROXY ?? env.https_proxy;
   if (!p) return undefined;
@@ -58,7 +57,6 @@ export function proxyOf(env: NodeJS.ProcessEnv): string | undefined {
   return p;
 }
 
-/** Fetches every repository's mirror, for the timer (gofer-mirror.timer). Tasks fetch again before they start. */
 async function mirror(configPath: string): Promise<void> {
   const { config, dirs, github, git } = setup(configPath);
   const { syncMirror } = await import('./git.ts');

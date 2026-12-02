@@ -1,4 +1,3 @@
-// The machine's pieces that run in Gofer's own code (row N272): the proxy, the config's file mode, the mirror lock.
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

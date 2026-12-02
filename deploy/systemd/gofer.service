@@ -1,5 +1,3 @@
-# Gofer, Crow's ops agent, on its own machine (row N272), on holdback's shared base (infra/host).
-# Socket Mode needs no open port. Every outbound connection goes through the local proxy (deploy/squid.conf).
 [Unit]
 Description=Gofer, Crow's ops agent
 Requires=crow-secrets.service squid.service
@@ -20,7 +18,6 @@ ExecStart=/usr/local/bin/node /srv/crow/gofer/src/main.ts run --config /etc/crow
 Restart=always
 RestartSec=10
 
-# The base's sandbox, tightened: the code, the units and the config are read-only to Gofer; it writes only its home.
 ProtectSystem=strict
 ReadWritePaths=/var/lib/gofer
 ProtectHome=true
@@ -47,7 +44,6 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @mount @debug @cpu-emulation @obsolete @raw-io @reboot @swap
-# Egress: the proxy on this machine and nothing else. Node's JIT needs writable code pages, so no MemoryDenyWriteExecute.
 IPAddressDeny=any
 IPAddressAllow=localhost
 

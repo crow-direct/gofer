@@ -26,7 +26,6 @@ export interface Deps {
   gitBase: string;
   dirs: { work: string; home: string; claudeConfig: string; mirrors: string };
   anthropicKey: string;
-  /** The machine's forward proxy, if any (HTTPS_PROXY of the host process). */
   proxy?: string;
   now?: () => number;
 }

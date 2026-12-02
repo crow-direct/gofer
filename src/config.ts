@@ -168,8 +168,6 @@ export function assertPrivateFile(path: string, what: string): void {
   if ((mode & 0o077) !== 0) throw new ConfigError(`${what} at ${path} is readable by group or others; run: chmod 600 "${path}"`);
 }
 
-/** Refuses a file that group or others can write. The config holds IDs and limits only, so on the machine it may be
- *  root-owned and readable by Gofer's group; what matters is that the agent's own user cannot change its limits. */
 export function assertNotWritable(path: string, what: string): void {
   let st;
   try { st = statSync(path); } catch { throw new ConfigError(`${what} not found at ${path}`); }

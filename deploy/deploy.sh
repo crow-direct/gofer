@@ -1,14 +1,8 @@
 #!/bin/bash
-# Installs or updates Gofer on its machine from Rafa's Mac (row N272). Run it from a clone of rafaeldavid/gofer:
-#   deploy/deploy.sh --host <server address> [--ref main] [--config ~/gofer/config.json] [--holdback <commit>]
-# It uploads Gofer's code at one commit and its config (IDs and limits, no secret), then runs deploy/install.sh from that
-# same commit on the server. It sends no secret: the server reads its secrets from 1Password at start.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-# The shared base (holdback infra/host) at a reviewed commit. Today a commit of crow PR 896 (branch t-659-always-on-runner);
-# move it to holdback's main once that PR merges, and only ever to a commit of main after that.
 HOLDBACK_COMMIT=17bdb0690a58f0bbc7ba6d51ed4c8f90b5f108d3
 die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 
@@ -29,7 +23,6 @@ done
 [ -n "$host" ] || die "usage: deploy/deploy.sh --host <server address> [--ref main] [--config <path>]"
 [[ "$holdback" =~ ^[0-9a-f]{40}$ ]] || die "the holdback commit must be a full hash"
 
-# Gofer at a commit GitHub has, so the code on the server is code that went through review.
 git -C "$ROOT" fetch --quiet origin
 sha="$(git -C "$ROOT" rev-parse --verify "origin/$ref^{commit}" 2>/dev/null || git -C "$ROOT" rev-parse --verify "$ref^{commit}")" || die "no commit $ref"
 git -C "$ROOT" branch -r --contains "$sha" | grep -q 'origin/' || die "$sha is not on GitHub: push and merge it first"

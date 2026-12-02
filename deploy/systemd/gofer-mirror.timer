@@ -1,4 +1,3 @@
-# Keeps Gofer's mirrors warm: a fetch 2 min after boot, then every 10 min.
 [Unit]
 Description=Gofer: fetch the repository mirrors every 10 min
 

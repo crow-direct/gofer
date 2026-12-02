@@ -46,7 +46,6 @@ export interface AgentSpec {
   ownTools: string[];
   hook: HookCallback;
   onSwitch: (from: string, to: string) => void;
-  /** The machine's forward proxy, passed on to the model subprocess. */
   proxy?: string;
   abort: AbortController;
   catalogue: string | null;
