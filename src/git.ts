@@ -1,0 +1,96 @@
+// Hardened git (spec, section 6, workspace). The git folder sits outside the clone; every call names it by flag,
+// loads no system or global config, runs no hook, uses no credential helper and never prompts.
+import { execFile } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export interface GitPaths { gitDir: string; workTree: string }
+
+export interface GitEnv {
+  /** An empty folder used as HOME for git. */
+  home: string;
+  /** The ask-pass helper, written once by writeAskpass. */
+  askpass: string;
+  /** 'https' in production; tests use a file remote. */
+  protocol: 'https' | 'file';
+}
+
+export class GitError extends Error {}
+
+export function writeAskpass(dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, 'askpass.sh');
+  // The token reaches git through this helper and one process's environment only: never a URL, an argument or a config file.
+  writeFileSync(path, '#!/bin/sh\ncase "$1" in\n  Username*) printf \'%s\\n\' x-access-token ;;\n  *) printf \'%s\\n\' "$GOFER_GIT_TOKEN" ;;\nesac\n', { mode: 0o700 });
+  chmodSync(path, 0o700);
+  return path;
+}
+
+const hardening = (protocol: GitEnv['protocol']): string[] => [
+  '-c', 'core.hooksPath=/dev/null',
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.symlinks=false',
+  '-c', 'credential.helper=',
+  '-c', 'protocol.allow=never',
+  '-c', `protocol.${protocol}.allow=always`,
+  '-c', 'submodule.recurse=false',
+  '-c', 'commit.gpgSign=false',
+  '-c', 'tag.gpgSign=false',
+];
+
+export function gitEnv(env: GitEnv, token?: string): NodeJS.ProcessEnv {
+  const e: NodeJS.ProcessEnv = {
+    PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin',
+    HOME: env.home,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ASKPASS: env.askpass,
+    GIT_PROTOCOL_FROM_USER: '0',
+    LC_ALL: 'C',
+  };
+  if (token) e.GOFER_GIT_TOKEN = token;
+  return e;
+}
+
+export function git(env: GitEnv, args: string[], o: { paths?: GitPaths; token?: string; input?: string; maxBuffer?: number } = {}): Promise<string> {
+  const full = [...hardening(env.protocol), ...(o.paths ? ['--git-dir', o.paths.gitDir, '--work-tree', o.paths.workTree] : []), ...args];
+  return new Promise((ok, fail) => {
+    const child = execFile('git', full, { env: gitEnv(env, o.token), maxBuffer: o.maxBuffer ?? 32 * 1024 * 1024, timeout: 300_000, cwd: o.paths?.workTree ?? env.home }, (err, stdout, stderr) => {
+      if (err) {
+        const said = String(stderr || err.message).split('\n').filter((l) => l && !/token|password|authorization/i.test(l)).slice(-3).join(' ');
+        fail(new GitError(`git ${args[0]} failed: ${said}`));
+      } else ok(stdout);
+    });
+    if (o.input !== undefined) child.stdin?.end(o.input);
+  });
+}
+
+/** A shallow clone of one branch, with the git folder beside the work tree instead of inside it. */
+export async function clone(env: GitEnv, url: string, branch: string, dir: string, token?: string): Promise<GitPaths> {
+  const paths = { gitDir: join(dir, 'git'), workTree: join(dir, 'repo') };
+  if (existsSync(paths.workTree)) throw new GitError(`the folder ${paths.workTree} exists already`);
+  await git(env, ['clone', '--depth', '1', '--single-branch', '--no-tags', '--no-recurse-submodules', '--branch', branch,
+    '--config', 'core.symlinks=false', '--config', 'core.hooksPath=/dev/null', '--separate-git-dir', paths.gitDir, url, paths.workTree], { token });
+  return paths;
+}
+
+/** Stages everything in the work tree. */
+export const stageAll = (env: GitEnv, p: GitPaths) => git(env, ['add', '--all', '--', '.'], { paths: p });
+
+export const diffCached = (env: GitEnv, p: GitPaths, extra: string[] = []) => git(env, ['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', ...extra], { paths: p });
+
+export const showBase = async (env: GitEnv, p: GitPaths, path: string): Promise<string | null> => {
+  try { return await git(env, ['show', `HEAD:${path}`], { paths: p }); } catch { return null; }
+};
+
+export async function commit(env: GitEnv, p: GitPaths, who: { name: string; email: string }, message: string): Promise<string> {
+  await git(env, ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`, 'commit', '--no-verify', '--signoff', '--file', '-'], { paths: p, input: message });
+  return (await git(env, ['rev-parse', 'HEAD'], { paths: p })).trim();
+}
+
+/** Pushes HEAD to one new branch. Never a force push; the ref is built by the host. */
+export async function pushBranch(env: GitEnv, p: GitPaths, url: string, branch: string, token: string): Promise<void> {
+  if (!/^ops-agent\/[a-z0-9-]{1,80}$/.test(branch)) throw new GitError('the branch name is not one Gofer builds');
+  await git(env, ['push', '--no-verify', '--porcelain', url, `HEAD:refs/heads/${branch}`], { paths: p, token });
+}

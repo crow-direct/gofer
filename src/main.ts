@@ -1,0 +1,124 @@
+// Gofer: Crow's ops agent in Slack. Commands: run, check, pair.
+// Start: env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/gofer/gofer.env" src/main.ts run --config "$HOME/gofer/config.json"
+import { mkdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { query } from '@anthropic-ai/claude-agent-sdk';
+import { BuyWaiter } from './buy.ts';
+import { assertPrivateFile, readConfig, type Config } from './config.ts';
+import { writeAskpass, type GitEnv } from './git.ts';
+import { GitHub } from './github.ts';
+import { Intake } from './intake.ts';
+import { makeLogger, State, takeLock } from './log.ts';
+import { SlackApi } from './slack.ts';
+import { runSocket } from './socket.ts';
+import { runTask } from './task.ts';
+
+export const OWN_ENV = ['GOFER_SLACK_BOT_TOKEN', 'GOFER_SLACK_APP_TOKEN', 'GOFER_ANTHROPIC_API_KEY', 'GOFER_GITHUB_APP_KEY_FILE'] as const;
+
+export interface Secrets { botToken: string; appToken: string; anthropicKey: string; keyFile: string }
+
+/** The start checks of the spec, section 12. Names only ever appear in a message, never a value. */
+export function startChecks(env: NodeJS.ProcessEnv): Secrets {
+  const problems: string[] = [];
+  const get = (k: string) => env[k] ?? '';
+  if (!get('GOFER_SLACK_BOT_TOKEN').startsWith('xoxb-')) problems.push('GOFER_SLACK_BOT_TOKEN is missing or is not a bot token');
+  if (!get('GOFER_SLACK_APP_TOKEN').startsWith('xapp-')) problems.push('GOFER_SLACK_APP_TOKEN is missing or is not an app-level token');
+  if (!get('GOFER_ANTHROPIC_API_KEY').startsWith('sk-ant-')) problems.push('GOFER_ANTHROPIC_API_KEY is missing or is not an Anthropic API key');
+  if (!get('GOFER_GITHUB_APP_KEY_FILE')) problems.push('GOFER_GITHUB_APP_KEY_FILE is missing');
+  const foreign = Object.keys(env).filter((k) => !(OWN_ENV as readonly string[]).includes(k) && /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|MNEMONIC|SEED)/i.test(k));
+  if (foreign.length) problems.push(`the environment holds other secrets (${foreign.sort().join(', ')}); start Gofer with env -i and its own env file only`);
+  if (problems.length) throw new Error(`Gofer will not start:\n- ${problems.join('\n- ')}`);
+  return { botToken: get('GOFER_SLACK_BOT_TOKEN'), appToken: get('GOFER_SLACK_APP_TOKEN'), anthropicKey: get('GOFER_ANTHROPIC_API_KEY'), keyFile: get('GOFER_GITHUB_APP_KEY_FILE') };
+}
+
+function args(argv: string[]) {
+  const command = argv[0] ?? '';
+  const at = argv.indexOf('--config');
+  const config = at >= 0 ? argv[at + 1] ?? '' : join(homedir(), 'gofer', 'config.json');
+  return { command, config };
+}
+
+function setup(configPath: string) {
+  const config = readConfig(configPath);
+  const secrets = startChecks(process.env);
+  assertPrivateFile(secrets.keyFile, 'the GitHub App key');
+  const root = join(homedir(), 'gofer');
+  const dirs = { root, state: join(root, 'state'), work: join(root, 'work'), home: join(root, 'home'), claudeConfig: join(root, 'claude-config') };
+  for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true, mode: 0o700 });
+  const slack = new SlackApi({ botToken: secrets.botToken, appToken: secrets.appToken });
+  const github = new GitHub({ clientId: config.github.clientId, readKey: () => readFileSync(secrets.keyFile, 'utf8') });
+  const git: GitEnv = { home: dirs.home, askpass: writeAskpass(dirs.state), protocol: 'https' };
+  return { config, secrets, dirs, slack, github, git };
+}
+
+async function check(configPath: string): Promise<void> {
+  const { config, slack, github } = setup(configPath);
+  const me = await slack.authTest();
+  if (me.teamId !== config.teamId) throw new Error(`the Slack token belongs to workspace ${me.teamId}, not ${config.teamId}`);
+  console.log(`Slack: workspace ${me.teamId}, Gofer's bot user ${me.userId}, bot ID ${me.botId}. Crow's requesters list needs the bot ID.`);
+  const installs = await github.installations();
+  if (installs.length === 0) console.log('GitHub: the App has no installation. Install it on the repositories of the config.');
+  for (const i of installs) {
+    const owner = Object.values(config.repos).find((r) => r.owner.toLowerCase() === i.account.toLowerCase())?.owner;
+    if (!owner) { console.log(`GitHub: installation on ${i.account}, which no repository of the config names.`); continue; }
+    const repo = Object.values(config.repos).find((r) => r.owner === owner)!;
+    const repos = await github.withToken(owner, repo.name, { metadata: 'read' }, (t) => github.repositories(t));
+    console.log(`GitHub: installed on ${i.account}; this token reaches ${repos.join(', ') || 'no repository'}.`);
+  }
+  console.log(`Secrets: the four GOFER_ values are present (values not shown). Buy tool: ${config.buy ? `on, channel ${config.buy.channel}` : 'off'}.`);
+}
+
+/** Posts one plain line in #procurement and "@Crow status" in its thread, then prints who answered. */
+async function pair(configPath: string): Promise<void> {
+  const { config, slack } = setup(configPath);
+  if (!config.buy) throw new Error('the config has no buy section');
+  const buy = config.buy;
+  const me = await slack.authTest();
+  const stop = new AbortController();
+  const ts = await slack.post({ channel: buy.channel, text: 'Gofer pairing check: one status request follows in this thread. Nothing is bought.' });
+  const done = new Promise<void>((ok) => {
+    const t = setTimeout(() => { console.log('No answer from Crow within 60 s. Check that Crow lists Gofer\'s bot ID in requesters and that both apps are in the channel.'); ok(); }, 60_000);
+    void runSocket(slack, async (env) => {
+      const e = env?.payload?.event;
+      if (e?.type === 'app_mention' && e.channel === buy.channel && e.thread_ts === ts && e.user !== me.userId) {
+        console.log(`Crow answered: user ${e.user}, bot_id ${e.bot_id ?? 'none'}, app_id ${e.app_id ?? 'none'}. Put the bot_id in buy.crowBotId.`);
+        clearTimeout(t);
+        ok();
+      }
+    }, { signal: stop.signal });
+  });
+  await new Promise((r) => setTimeout(r, 2000));
+  await slack.post({ channel: buy.channel, thread_ts: ts, text: `<@${buy.crowBotUserId}> status` });
+  await done;
+  stop.abort();
+}
+
+async function run(configPath: string): Promise<void> {
+  const { config, secrets, dirs, slack, github, git } = setup(configPath);
+  const release = takeLock(dirs.state);
+  process.on('exit', release);
+  const log = makeLogger(join(dirs.state, 'gofer.log'));
+  const me = await slack.authTest();
+  if (me.teamId !== config.teamId) throw new Error(`the Slack token belongs to workspace ${me.teamId}, not ${config.teamId}`);
+  const state = new State(dirs.state);
+  const waiter = config.buy ? new BuyWaiter(config.buy) : null;
+  const deps = { config, slack, github, state, waiter, log, query, git, gitBase: 'https://github.com', dirs, anthropicKey: secrets.anthropicKey };
+  const intake = new Intake(config, slack, state, me.userId, (t, abort, p) => runTask(deps, t, abort, p), waiter, log);
+  await intake.noticeRestart();
+  const stop = new AbortController();
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { log('gofer.stopping', { signal: sig }); stop.abort(); });
+  log('gofer.started', { bot: me.userId, repos: Object.keys(config.repos), channels: config.opsChannels });
+  await runSocket(slack, (env) => intake.onEnvelope(env), { signal: stop.signal, log: (l) => log('socket', { line: l }) });
+  release();
+}
+
+const isMain = import.meta.url === `file://${process.argv[1]}`;
+if (isMain) {
+  const a = args(process.argv.slice(2));
+  const go = a.command === 'run' ? run : a.command === 'check' ? check : a.command === 'pair' ? pair : null;
+  if (!go) { console.error('Usage: node src/main.ts run|check|pair --config <path>'); process.exit(2); }
+  go(a.config).catch((e: Error) => { console.error(e.message); process.exit(1); });
+}
+
+export type { Config };

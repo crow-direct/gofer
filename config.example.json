@@ -1,0 +1,37 @@
+{
+  "teamId": "T0CNQRA2LRL",
+  "opsChannels": ["C0REPLACEME"],
+  "members": ["U0CNMFQM97F"],
+  "repos": {
+    "crow": { "owner": "rafaeldavid", "name": "crow", "base": "main", "public": true }
+  },
+  "defaultRepo": "crow",
+  "github": {
+    "clientId": "Iv23liREPLACEME",
+    "botName": "gofer[bot]",
+    "botEmail": "gofer[bot]@users.noreply.github.com"
+  },
+  "buy": {
+    "channel": "C0CNBFBVCG7",
+    "crowBotUserId": "U0CNMKJ2Z6H",
+    "crowBotId": "",
+    "token": { "symbol": "tUSDC", "decimals": 6 },
+    "maxPricePerRequest": "3000000",
+    "maxPerTask": 1,
+    "maxPerDay": 5,
+    "waitSec": 90,
+    "inPrivateRepoTasks": false,
+    "catalogue": "squares: squares.csv with a number of rows. At most 3 tUSDC."
+  },
+  "limits": {
+    "model": "claude-sonnet-5-5",
+    "effort": "medium",
+    "maxTurns": 40,
+    "maxCostCents": 200,
+    "maxWallSec": 1200,
+    "maxCostCentsPerDay": 1000,
+    "maxTaskChars": 4000,
+    "queue": 5
+  },
+  "linkAllowlist": ["github.com"]
+}
