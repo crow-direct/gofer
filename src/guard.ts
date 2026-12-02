@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import type { HookCallback, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
 
 export const FILE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'] as const;
+export const READ_TOOLS = ['Read', 'Glob', 'Grep'] as const;
 export const OWN_TOOLS = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr', 'mcp__gofer__ask_crow_to_buy'] as const;
 
 /** Paths the agent may never change, whatever the repository says. CODEOWNERS paths of the base commit are added. */
@@ -15,7 +16,15 @@ export interface GuardSpec {
   worktree: string;
   maintainers: string[];
   tools: string[];
+  /** The task's worker names; empty when the task has none. */
+  workers?: string[];
+  /** Agent calls made so far in this task. */
+  agentCalls?: { n: number };
+  /** Hand-offs allowed per task. */
+  maxAgentCalls?: number;
 }
+
+const AGENT_KEYS = new Set(['description', 'prompt', 'subagent_type']);
 
 /** Turns CODEOWNERS text into path patterns. Comments, blank lines and owners are dropped. */
 export function codeownersPaths(text: string): string[] {
@@ -67,7 +76,26 @@ export function insideClone(root: string, p: string): string | null {
 const deny = (why: string): HookJSONOutput => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } });
 
 /** The pure decision, so tests need no SDK. Returns a reason to deny, or null. */
-export function decide(spec: GuardSpec, tool: string, input: unknown): string | null {
+export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: string): string | null {
+  // Rule 1: a call from inside a worker may only read, under the same path rules.
+  if (agentId !== undefined) {
+    if (!(READ_TOOLS as readonly string[]).includes(tool)) return `a worker may only read; ${tool} is refused`;
+    return decide({ ...spec, tools: [...READ_TOOLS] }, tool, input);
+  }
+  // Rule 2: the planner's hand-off to a worker.
+  if (tool === 'Agent' || tool === 'Task') {
+    const workers = spec.workers ?? [];
+    if (workers.length === 0) return `${tool} is not one of Gofer's tools`;
+    const i = (input ?? {}) as Record<string, unknown>;
+    const extra = Object.keys(i).filter((k) => !AGENT_KEYS.has(k));
+    if (extra.length) return `a hand-off takes description, prompt and subagent_type only; ${extra.join(', ')} refused`;
+    if (typeof i.subagent_type !== 'string' || !workers.includes(i.subagent_type)) return `a hand-off must name one of this task's workers: ${workers.join(', ')}`;
+    if (typeof i.prompt !== 'string' || i.prompt.length === 0 || i.prompt.length > 8000) return 'a hand-off prompt must hold 1 to 8,000 characters';
+    const counter = spec.agentCalls ?? { n: 0 };
+    if (counter.n >= (spec.maxAgentCalls ?? 6)) return `this task has used its ${spec.maxAgentCalls ?? 6} hand-offs`;
+    counter.n += 1;
+    return null;
+  }
   if (!spec.tools.includes(tool)) return `${tool} is not one of Gofer's tools`;
   if (tool.startsWith('mcp__gofer__')) return null;
   const i = (input ?? {}) as Record<string, unknown>;
@@ -106,12 +134,13 @@ export function decide(spec: GuardSpec, tool: string, input: unknown): string | 
   return `${tool} is not one of Gofer's tools`;
 }
 
-export function guard(spec: GuardSpec, onDeny?: (tool: string, why: string) => void): HookCallback {
+export function guard(spec: GuardSpec, onDeny?: (tool: string, why: string, agentId?: string) => void): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
-    const why = decide(spec, input.tool_name, input.tool_input);
+    const agentId = typeof (input as any).agent_id === 'string' ? (input as any).agent_id as string : undefined;
+    const why = decide(spec, input.tool_name, input.tool_input, agentId);
     if (why === null) return {};
-    onDeny?.(input.tool_name, why);
+    onDeny?.(input.tool_name, why, agentId);
     return deny(why);
   };
 }

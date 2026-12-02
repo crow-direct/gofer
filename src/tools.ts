@@ -3,7 +3,7 @@
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { checkRequest, requestText, type BuyAnswer, type BuyWaiter } from './buy.ts';
-import type { BuyConfig, Config, RepoConfig } from './config.ts';
+import type { BuyConfig, Config, ModelConfig, RepoConfig } from './config.ts';
 import { gate, type GateResult } from './gate.ts';
 import { commit, diffCached, pushBranch, stageAll, type GitEnv, type GitPaths } from './git.ts';
 import type { GitHub } from './github.ts';
@@ -11,7 +11,7 @@ import type { Logger, State } from './log.ts';
 import { decodeEntities, HIDDEN, scrubLinks, stripHidden, units, usdMicro } from './say.ts';
 import type { Slack } from './slack.ts';
 
-export interface TaskInfo { id: string; member: string; text: string; repoKey: string; repo: RepoConfig; channel: string; thread: string }
+export interface TaskInfo { id: string; member: string; text: string; repoKey: string; repo: RepoConfig; channel: string; thread: string; modelAlias: string; model: ModelConfig }
 
 export interface ToolContext {
   task: TaskInfo;
@@ -69,7 +69,7 @@ export function prBody(c: { task: TaskInfo; config: Config; gate: GateResult; us
   const ticket = ticketOf(c.task.text);
   const head = [
     `> Written by Gofer, Crow's ops agent (a GitHub App, not a person), for Slack member ${c.task.member} in task ${c.task.id}. A maintainer reviews and merges; the agent never does.`,
-    `> Model ${c.config.limits.model}, ${c.usage.turns} turns, ${c.usage.tokens.toLocaleString('en-US')} tokens, ${usdMicro(c.usage.costMicroUsd)} (estimate) at the time of opening.`,
+    `> Model ${c.task.modelAlias} (${c.task.model.id}), chosen by the member or the default, ${c.usage.turns} turns, ${c.usage.tokens.toLocaleString('en-US')} tokens, ${usdMicro(c.usage.costMicroUsd)} (estimate) at the time of opening.`,
     `> Changed paths: ${c.gate.paths.map((p) => `\`${p.replace(/`/g, '')}\``).join(', ')}.`,
     `> New link hosts in the diff: ${c.gate.newHosts.length ? c.gate.newHosts.join(', ') : 'none'}.`,
     '',

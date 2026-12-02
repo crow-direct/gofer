@@ -39,7 +39,15 @@ export function config(over: Record<string, unknown> = {}): Config {
     defaultRepo: 'crow',
     github: { clientId: 'Iv23liTEST1234' },
     buy: { channel: PROC, crowBotUserId: CROW_USER, crowBotId: CROW_BOT, token: { symbol: 'tUSDC', decimals: 6 }, maxPricePerRequest: '3000000', maxPerTask: 1, maxPerDay: 5, waitSec: 10, inPrivateRepoTasks: false, catalogue: 'squares: squares.csv with a number of rows. At most 3 tUSDC.' },
-    limits: { model: 'claude-sonnet-5-5', effort: 'medium', maxTurns: 40, maxCostCents: 200, maxWallSec: 1200, maxCostCentsPerDay: 1000, maxTaskChars: 4000, queue: 5 },
+    models: {
+      sonnet: { id: 'claude-sonnet-5-5', effort: 'medium', maxCostCents: 200, outputCentsPerMTok: 1000 },
+      opus: { id: 'claude-opus-5-5', effort: 'medium', maxCostCents: 400, outputCentsPerMTok: 2000, workers: ['reader'] },
+      fable: { id: 'claude-fable-5-2', effort: 'medium', maxCostCents: 800, outputCentsPerMTok: 4000, workers: ['reader'] },
+    },
+    defaultModel: 'sonnet',
+    workers: { reader: { provider: 'anthropic', id: 'claude-sonnet-5-5', effort: 'low', maxTurns: 15 } },
+    workersEnabled: false,
+    limits: { maxTurns: 40, maxWallSec: 1200, maxCostCentsPerDay: 1000, maxTaskChars: 4000, queue: 5 },
     linkAllowlist: ['github.com'],
     ...over,
   });
@@ -131,12 +139,12 @@ export function deps(root: string, o: { slack: FakeSlack; gh: GhStandIn; gitBase
   };
 }
 
-export type Step = { tool: string; input: J } | { final: string } | { error: 'error_max_turns' | 'error_max_budget_usd' };
+export type Step = { tool: string; input: J; agentId?: string } | { final: string; modelUsage?: J } | { error: 'error_max_turns' | 'error_max_budget_usd' } | { switch: [string, string] };
 
 export interface Played { options: Options | null; denied: Array<{ tool: string; why: string }>; results: Array<{ tool: string; out: J }> }
 
 export const initMessage = (o: Options, over: J = {}) => ({
-  type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', cwd: o.cwd, model: 'claude-sonnet-5-5', permissionMode: o.permissionMode,
+  type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', cwd: o.cwd, model: o.model, permissionMode: o.permissionMode, agents: Object.keys(o.agents ?? {}),
   tools: [...(o.tools as string[]), ...(o.allowedTools ?? []).filter((t) => t.startsWith('mcp__'))],
   mcp_servers: [{ name: 'gofer', status: 'connected' }], slash_commands: [], output_style: 'default', skills: [], plugins: [], claude_code_version: 'fake', ...over,
 });
@@ -151,13 +159,20 @@ export function fakeQuery(script: Step[], played: Played, init: (o: Options) => 
     let turns = 0;
     for (const step of script) {
       if (options.abortController?.signal.aborted) throw new Error('aborted');
-      if ('final' in step) { yield { type: 'result', subtype: 'success', result: step.final, num_turns: turns + 1, total_cost_usd: 0.42, modelUsage: { 'claude-sonnet-5-5': { inputTokens: 1000, outputTokens: 200, cacheReadInputTokens: 5000, cacheCreationInputTokens: 0 } } } as J; return; }
+      if ('final' in step) { yield { type: 'result', subtype: 'success', result: step.final, num_turns: turns + 1, total_cost_usd: 0.42, modelUsage: step.modelUsage ?? { [String(options.model)]: { inputTokens: 1000, outputTokens: 200, cacheReadInputTokens: 5000, cacheCreationInputTokens: 0, costUSD: 0.42, costBasis: 'list' } } } as J; return; }
+      if ('switch' in step) {
+        const h = options.hooks!.PostModelSwitch![0]!.hooks[0]!;
+        await h({ hook_event_name: 'PostModelSwitch', from_model: step.switch[0], to_model: step.switch[1], session_id: 's', transcript_path: '', cwd: options.cwd! } as J, undefined, { signal: new AbortController().signal });
+        if (options.abortController?.signal.aborted) throw new Error('aborted');
+        continue;
+      }
       if ('error' in step) { yield { type: 'result', subtype: step.error, num_turns: turns, total_cost_usd: 2.01, modelUsage: {} } as J; return; }
       turns++;
       yield { type: 'assistant', message: { usage: { input_tokens: 10, output_tokens: 5 } } } as J;
-      const out: J = await hook({ hook_event_name: 'PreToolUse', tool_name: step.tool, tool_input: step.input, tool_use_id: `t${turns}`, session_id: 's', transcript_path: '', cwd: options.cwd! } as J, `t${turns}`, { signal: new AbortController().signal });
+      const out: J = await hook({ hook_event_name: 'PreToolUse', tool_name: step.tool, tool_input: step.input, tool_use_id: `t${turns}`, session_id: 's', transcript_path: '', cwd: options.cwd!, ...(step.agentId ? { agent_id: step.agentId, agent_type: 'reader' } : {}) } as J, `t${turns}`, { signal: new AbortController().signal });
       const d = out?.hookSpecificOutput;
       if (d?.permissionDecision === 'deny') { played.denied.push({ tool: step.tool, why: d.permissionDecisionReason }); continue; }
+      if (step.tool === 'Agent' || step.tool === 'Task') { played.results.push({ tool: step.tool, out: 'worker report' }); continue; }
       if (step.tool.startsWith('mcp__gofer__')) {
         const def = defs.find((x) => `mcp__gofer__${x.name}` === step.tool);
         if (!def) { played.denied.push({ tool: step.tool, why: 'no such tool in this run' }); continue; }
@@ -184,3 +199,10 @@ export const crowAnswer = (thread: string, rows: Array<[string, string]>, head =
 });
 
 export const envelope = (event: J, over: J = {}) => ({ type: 'events_api', envelope_id: `env-${Math.random()}`, payload: { team_id: 'T0CNQRA2LRL', event_id: `Ev${Math.random().toString(36).slice(2)}`, event, ...over } });
+
+/** A TaskInfo for tests, on the default model unless one is named. */
+export function taskInfo(c: Config, o: { id?: string; text?: string; repo?: string; model?: string; channel?: string; thread?: string } = {}) {
+  const alias = o.model ?? c.defaultModel;
+  const repoKey = o.repo ?? c.defaultRepo;
+  return { id: o.id ?? 'ops-000001', member: MEMBER, text: o.text ?? 'fix the typo in step 3 of docs/quickstart.md', repoKey, repo: c.repos[repoKey]!, channel: o.channel ?? OPS, thread: o.thread ?? '1764669000.000100', modelAlias: alias, model: c.models[alias]! };
+}

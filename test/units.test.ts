@@ -8,7 +8,7 @@ import { startChecks } from '../src/main.ts';
 import { esc, fromModel, scrubLinks, toBase, units } from '../src/say.ts';
 import { branchName, prBody, ticketOf } from '../src/tools.ts';
 import { taskPrompt } from '../src/task.ts';
-import { config, MEMBER, PEM } from './helpers.ts';
+import { config, MEMBER, PEM, taskInfo } from './helpers.ts';
 
 const c = config();
 const buy = c.buy!;
@@ -40,8 +40,15 @@ describe('messages', () => {
 describe('config', () => {
   it('refuses a bot as a member, an alias model and a float limit', () => {
     assert.throws(() => config({ members: ['B0CNSOMEBOT'] }), /bot can never/);
-    assert.throws(() => config({ limits: { ...c.limits, model: 'claude-sonnet-latest' } }), /pinned model/);
-    assert.throws(() => config({ limits: { ...c.limits, maxCostCents: 2.5 } }), /whole number/);
+    assert.throws(() => config({ models: { ...c.models, sonnet: { ...c.models.sonnet, id: 'claude-sonnet-latest' } } }), /pinned model/);
+    assert.throws(() => config({ models: { ...c.models, sonnet: { ...c.models.sonnet, id: 'sonnet' } } }), /pinned model/);
+    assert.throws(() => config({ models: { ...c.models, sonnet: { ...c.models.sonnet, maxCostCents: 2.5 } } }), /whole number/);
+    assert.throws(() => config({ defaultModel: 'gpt' }), /defaultModel/);
+    assert.throws(() => config({ models: { ...c.models, opus: { ...c.models.opus, workers: ['writer'] } } }), /not in workers/);
+    assert.throws(() => config({ workers: { reader: { provider: 'openai', id: 'claude-sonnet-5-5', maxTurns: 5 } } }), /anthropic/);
+    assert.throws(() => config({ models: { ...c.models, fable: { ...c.models.fable, maxCostCents: 5000 } } }), /fit inside/);
+    assert.equal(config().models.fable!.effort, 'medium');
+    assert.equal(config({ models: { ...c.models, fable: { ...c.models.fable, effort: 'max' } } }).models.fable!.effort, 'max');
     assert.throws(() => config({ buy: { ...buy, maxPricePerRequest: '3.00' } }), /base units/);
     assert.throws(() => config({ buy: { ...buy, channel: 'C0OPSCHAN1' } }), /ops channel/);
     assert.throws(() => parseConfig(null), /JSON object/);
@@ -126,7 +133,7 @@ describe('Crow answer parser', () => {
 });
 
 describe('pull request text', () => {
-  const t = { id: 'ops-000007', member: MEMBER, text: 'fix the typo for T-612 in docs', repoKey: 'crow', repo: c.repos.crow!, channel: 'C', thread: '1.1' };
+  const t = taskInfo(c, { id: 'ops-000007', text: 'fix the typo for T-612 in docs', channel: 'C', thread: '1.1' });
   it('builds the branch from the task, never from the model', () => {
     assert.equal(branchName('ops-000007', 'Fix the typo in step 3 of docs/quickstart.md please now'), 'ops-agent/ops-000007-fix-the-typo-in-step-3');
     assert.equal(branchName('ops-000007', '<@U1> ../../main'), 'ops-agent/ops-000007-main');
