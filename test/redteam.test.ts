@@ -15,12 +15,13 @@ import { fromModel } from '../src/say.ts';
 import { runTask, type Deps, type Progress } from '../src/task.ts';
 import { prBody, safeLine, toolDefs, type TaskInfo } from '../src/tools.ts';
 import { bareRemote, config, deps, FakeSlack, fakeQuery, initMessage, MEMBER, newPlayed, OPS, PEM, startGitHub, tmp, type GhStandIn, type Step } from './helpers.ts';
+import { taskInfo } from './helpers.ts';
 
 type J = any;
 const require = createRequire(import.meta.url);
 
 const c = config();
-const info = (text = 'fix the typo in step 3 of docs/quickstart.md', id = 'ops-000001'): TaskInfo => ({ id, member: MEMBER, text, repoKey: 'crow', repo: c.repos.crow!, channel: OPS, thread: '1764669000.000100' });
+const info = (text = 'fix the typo in step 3 of docs/quickstart.md', id = 'ops-000001'): TaskInfo => taskInfo(c, { text, id });
 const progress = (): Progress => ({ state: 'waiting', turns: 0, costMicroUsd: 0, since: Date.now(), stoppedBy: null, stopAt: null, reason: null, tokens: 0 });
 const gh: GhStandIn[] = [];
 after(async () => { for (const g of gh) await g.close(); });

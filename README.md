@@ -17,7 +17,9 @@ Gofer is a separate bot and app from Crow (Rafa, 2026-12-02). The only link betw
 - **Key and environment files** (`.env`, `.env.*`, `*.pem`, `*.key`) are removed from the clone before the model starts, and no commit deletes them.
 - **The diff gate also refuses** symbolic links, submodules, binary content, lines over 10,000 characters, invisible characters (Unicode tags, variation selectors, zero-width and bidi controls), token-shaped strings, and any new address outside the link allowlist in a change that adds markup a renderer would load.
 - **Pull request text** is decoded and stripped of images, HTML, outside links and invisible characters. Mentions get a full-width at sign, so they ping nobody, and closing keywords cannot close an issue. The title must be plain ASCII and name no issue or person.
-- **Limits per task:** 40 turns, 2.00 USD, 20 min. 10.00 USD per UTC day. 1 purchase request per task, 5 per day, at most 3.00 tUSDC each. All are in the config.
+- **Models.** A member picks the task's model with a first line such as `model: fable`. Only aliases in the config run, each mapped to a pinned model ID with its own cost limit: `sonnet` (the default) 2.00 USD, `opus` 4.00 USD, `fable` 8.00 USD per task. A task starts only when the day's limit (20.00 USD) still covers its model's whole limit. The init check compares the model exactly, and a model switch mid-run stops the task.
+- **Workers.** `opus` and `fable` may hand reading steps to a read-only worker on `claude-sonnet-5-5`, at most 6 per task. Workers can only read, under the same path rules. They stay off (`workersEnabled: false`) until a live run shows a guard denial carrying a worker's `agent_id`, and a task stopping at its cost limit while a worker runs. Workers at other providers come later.
+- **Limits per task:** 40 turns, the model's cost limit, 20 min. 1 purchase request per task, 5 per day, at most 3.00 tUSDC each. All are in the config.
 
 ## Commands
 
@@ -31,7 +33,7 @@ env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/gofer/gofer.env" "$HOME/
 - `pair` posts one line in `#procurement` and `@Crow status` in its thread, then prints Crow's `user`, `bot_id` and `app_id`. Put the `bot_id` in `buy.crowBotId`.
 - `run` starts Gofer. One instance only: a lock file refuses a second.
 
-In Slack, in a task's thread: `@Gofer status` and `@Gofer stop`. A first line `repo: <name>` picks a repository from the config.
+In Slack, in a task's thread: `@Gofer status` and `@Gofer stop`. Header lines, in either order, pick a repository and a model from the config: `repo: <name>` and `model: <alias>`.
 
 ## Setup, in order
 

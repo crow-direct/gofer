@@ -1,9 +1,18 @@
 {
   "teamId": "T0EXAMPLE01",
-  "opsChannels": ["C0REPLACEME"],
-  "members": ["U0EXAMPLE01"],
+  "opsChannels": [
+    "C0REPLACEME"
+  ],
+  "members": [
+    "U0EXAMPLE01"
+  ],
   "repos": {
-    "crow": { "owner": "rafaeldavid", "name": "crow", "base": "main", "public": true }
+    "crow": {
+      "owner": "rafaeldavid",
+      "name": "crow",
+      "base": "main",
+      "public": true
+    }
   },
   "defaultRepo": "crow",
   "github": {
@@ -13,9 +22,12 @@
   },
   "buy": {
     "channel": "C0EXAMPLE01",
-    "crowBotUserId": "U0CNMKJ2Z6H",
+    "crowBotUserId": "U0EXAMPLE02",
     "crowBotId": "",
-    "token": { "symbol": "tUSDC", "decimals": 6 },
+    "token": {
+      "symbol": "tUSDC",
+      "decimals": 6
+    },
     "maxPricePerRequest": "3000000",
     "maxPerTask": 1,
     "maxPerDay": 5,
@@ -23,15 +35,50 @@
     "inPrivateRepoTasks": false,
     "catalogue": "squares: squares.csv with a number of rows. At most 3 tUSDC."
   },
+  "models": {
+    "sonnet": {
+      "id": "claude-sonnet-5-5",
+      "effort": "medium",
+      "maxCostCents": 200,
+      "outputCentsPerMTok": 1000
+    },
+    "opus": {
+      "id": "claude-opus-5-5",
+      "effort": "medium",
+      "maxCostCents": 400,
+      "outputCentsPerMTok": 2000,
+      "workers": [
+        "reader"
+      ]
+    },
+    "fable": {
+      "id": "claude-fable-5-2",
+      "effort": "medium",
+      "maxCostCents": 800,
+      "outputCentsPerMTok": 4000,
+      "workers": [
+        "reader"
+      ]
+    }
+  },
+  "defaultModel": "sonnet",
+  "workers": {
+    "reader": {
+      "provider": "anthropic",
+      "id": "claude-sonnet-5-5",
+      "effort": "low",
+      "maxTurns": 15
+    }
+  },
+  "workersEnabled": false,
   "limits": {
-    "model": "claude-sonnet-5-5",
-    "effort": "medium",
     "maxTurns": 40,
-    "maxCostCents": 200,
     "maxWallSec": 1200,
-    "maxCostCentsPerDay": 1000,
+    "maxCostCentsPerDay": 2000,
     "maxTaskChars": 4000,
     "queue": 5
   },
-  "linkAllowlist": ["github.com"]
+  "linkAllowlist": [
+    "github.com"
+  ]
 }
