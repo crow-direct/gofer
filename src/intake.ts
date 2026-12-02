@@ -91,10 +91,10 @@ export class Intake {
       const value = h[2]!.toLowerCase();
       body = body.slice(h[0].length).trimStart();
       if (key === 'repo') {
-        if (!this.c.repos[value]) { await this.reply(e.channel, thread, say.unknownRepo(Object.keys(this.c.repos))); return; }
+        if (!Object.hasOwn(this.c.repos, value)) { await this.reply(e.channel, thread, say.unknownRepo(Object.keys(this.c.repos))); return; }
         repoKey = value;
       } else {
-        if (!this.c.models[value]) { await this.reply(e.channel, thread, say.unknownModel(Object.keys(this.c.models))); return; }
+        if (!Object.hasOwn(this.c.models, value)) { await this.reply(e.channel, thread, say.unknownModel(Object.keys(this.c.models))); return; }
         modelAlias = value;
       }
     }
@@ -134,7 +134,11 @@ export class Intake {
           this.state.addUsage(record);
           this.log('task.end', { task: record.task, outcome: record.outcome, turns: record.turns, costMicroUsd: record.costMicroUsd });
         } catch (e) {
-          this.log('task.crashed', { task: next.info.id, why: (e as Error).message });
+          // A crash after the model ran must not hand back the day's room: the task counts at its model's whole limit.
+          const t = next.info;
+          const at = new Date(this.now()).toISOString();
+          this.state.addUsage({ task: t.id, member: t.member, repo: `${t.repo.owner}/${t.repo.name}`, start: at, end: at, outcome: 'crashed', model: t.model.id, alias: t.modelAlias, models: {}, unexpected: [], turns: next.progress.turns, durationMs: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: t.model.maxCostCents * 10_000, pr: null });
+          this.log('task.crashed', { task: t.id, why: (e as Error).message });
         }
         next = this.waiting.shift();
         if (next) {

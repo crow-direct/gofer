@@ -137,7 +137,9 @@ export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: 
 export function guard(spec: GuardSpec, onDeny?: (tool: string, why: string, agentId?: string) => void): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
-    const agentId = typeof (input as any).agent_id === 'string' ? (input as any).agent_id as string : undefined;
+    // Any agent_id at all, of any type, means the call comes from inside a worker: fail closed to the worker's rules.
+    const raw = (input as any).agent_id;
+    const agentId = raw === undefined ? undefined : String(raw);
     const why = decide(spec, input.tool_name, input.tool_input, agentId);
     if (why === null) return {};
     onDeny?.(input.tool_name, why, agentId);

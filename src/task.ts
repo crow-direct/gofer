@@ -80,7 +80,9 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     const hook = guard({ worktree: paths.workTree, maintainers, tools: [...FILE_TOOLS, ...names], workers: workerNames, agentCalls: { n: 0 }, maxAgentCalls: 6 },
       (tool, why, agentId) => d.log('guard.denied', { task: t.id, tool, why, ...(agentId ? { agentId } : {}) }));
     const catalogue = names.includes('mcp__gofer__ask_crow_to_buy') ? c.buy!.catalogue : null;
-    const pinOf = (family: string) => Object.values(c.models).map((m) => m.id).find((id) => id.startsWith(`claude-${family}-`));
+    // Every SDK alias variable points at a configured ID; a family the config lacks falls back to the task's own model.
+    const configured = [...Object.values(c.models).map((m) => m.id), ...Object.values(c.workers).map((w) => w.id)];
+    const pinOf = (family: string) => configured.find((id) => id.startsWith(`claude-${family}-`)) ?? t.model.id;
     const options = buildOptions({
       worktree: paths.workTree, limits: c.limits, model: t.model, workers, pins: { sonnet: pinOf('sonnet'), opus: pinOf('opus'), haiku: pinOf('haiku'), fable: pinOf('fable') },
       anthropicKey: d.anthropicKey, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, catalogue,
@@ -97,7 +99,11 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
         continue;
       }
       if (m.type === 'assistant') { if (!m.parent_tool_use_id) progress.turns += 1; const u = m.message?.usage ?? {}; progress.tokens += (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0); }
-      if (m.type === 'result') { result = m; progress.costMicroUsd = Math.round((Number(m.total_cost_usd) || 0) * 1e6); progress.turns = Number(m.num_turns) || progress.turns; }
+      if (m.type === 'result') {
+        result = m;
+        // Fail closed: a cost that is not a finite, non-negative number counts at the task's whole limit.
+        const usd = Number(m.total_cost_usd);
+        progress.costMicroUsd = Number.isFinite(usd) && usd >= 0 ? Math.min(Math.round(usd * 1e6), 1e12) : t.model.maxCostCents * 10_000; progress.turns = Number(m.num_turns) || progress.turns; }
     }
   } catch (e) {
     if (!abort.signal.aborted) { progress.reason = progress.reason ?? `error: ${(e as Error).message}`; d.log('task.error', { task: t.id, why: (e as Error).message }); }
@@ -115,10 +121,12 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     progress.costMicroUsd = Math.max(progress.costMicroUsd, Math.min(Math.ceil((progress.tokens * t.model.outputCentsPerMTok) / 100), limitMicro));
   }
   // After the run: every model that ran must be this task's model or one of its workers, and priced from a known table.
-  const ran = Object.entries((result?.modelUsage ?? {}) as Record<string, any>);
+  const usage = result?.modelUsage && typeof result.modelUsage === 'object' ? result.modelUsage as Record<string, any> : {};
+  const ran = Object.entries(usage).filter(([, u]) => u && typeof u === 'object');
+  if (Object.keys(usage).length !== ran.length) progress.costMicroUsd = Math.max(progress.costMicroUsd, limitMicro);
   const allowedIds = new Set([t.model.id, ...workerNames.map((w) => c.workers[w]!.id)]);
   const strangers = ran.map(([id]) => id).filter((id) => !allowedIds.has(id));
-  const unpriced = ran.some(([, u]) => u?.costBasis === 'unknown');
+  const unpriced = ran.some(([, u]) => u.costBasis === 'unknown' || !Number.isFinite(Number(u.costUSD)) || Number(u.costUSD) < 0);
   if (unpriced) progress.costMicroUsd = Math.max(progress.costMicroUsd, limitMicro);
   if (strangers.length) d.log('model.unexpected', { task: t.id, models: strangers });
 
@@ -142,6 +150,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     await post(`Failed: ${why}. ${nothing}`);
   }
 
+  if (strangers.length && outcome !== 'pr' && outcome !== 'answer') await post(`Note: the run also used ${strangers.map((x) => fromModel(x, [], 60)).join(', ')}, outside this task's models.`);
   if (outcome === 'pr' || outcome === 'answer') {
     if (worktree) await removeWorktree(d.git, worktree.mirror, worktree.paths);
     rmSync(dir, { recursive: true, force: true });
@@ -155,7 +164,9 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
 
 function tokens(r: any) {
   const out = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  for (const m of Object.values((r?.modelUsage ?? {}) as Record<string, any>)) {
+  const usage = r?.modelUsage && typeof r.modelUsage === 'object' ? r.modelUsage as Record<string, any> : {};
+  for (const m of Object.values(usage)) {
+    if (!m || typeof m !== 'object') continue;
     out.inputTokens += Number(m.inputTokens) || 0;
     out.outputTokens += Number(m.outputTokens) || 0;
     out.cacheReadTokens += Number(m.cacheReadInputTokens) || 0;

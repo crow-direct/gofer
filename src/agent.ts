@@ -30,7 +30,7 @@ export const WORKER_PROMPT = `You are a read-only worker for Gofer, Crow's ops a
 export function workerAgents(workers: Record<string, WorkerConfig>): Record<string, AgentDefinition> {
   const out: Record<string, AgentDefinition> = {};
   for (const [name, w] of Object.entries(workers)) {
-    out[name] = { description: `Read-only worker: reads files in the repository and reports facts with paths. Model ${w.id}.`, prompt: WORKER_PROMPT, tools: [...READ_TOOLS], disallowedTools: ['Agent', 'Task', 'Edit', 'Write', 'Bash', 'WebFetch', 'WebSearch', 'NotebookEdit', 'Skill'], model: w.id, maxTurns: w.maxTurns, mcpServers: [], skills: [] };
+    out[name] = { description: `Read-only worker: reads files in the repository and reports facts with paths. Model ${w.id}.`, prompt: WORKER_PROMPT, tools: [...READ_TOOLS], disallowedTools: ['Agent', 'Task', 'Edit', 'Write', 'Bash', 'WebFetch', 'WebSearch', 'NotebookEdit', 'Skill'], model: w.id, effort: w.effort, permissionMode: 'dontAsk', maxTurns: w.maxTurns, mcpServers: [], skills: [] };
   }
   return out;
 }
@@ -125,9 +125,12 @@ export function checkInit(msg: any, expected: { model: string; ownTools: string[
   if (hasWorkers && !tools.includes('Agent') && !tools.includes('Task')) return 'the run lacks the Agent tool its workers need';
   if (hasWorkers) {
     // Without workers the Agent tool is absent, so a listed built-in agent cannot run; with workers, only Gofer's own may be listed.
-    const agents: string[] = Array.isArray(msg.agents) ? msg.agents.map(String) : [];
+    if (!Array.isArray(msg.agents)) return 'the run lists no subagents, though the task has workers';
+    const agents: string[] = msg.agents.map(String);
     const extraAgents = agents.filter((a) => !expected.workers.includes(a));
     if (extraAgents.length) return `the run offers subagents Gofer did not define: ${extraAgents.join(', ')}`;
+    const missing = expected.workers.filter((w) => !agents.includes(w));
+    if (missing.length) return `the run lacks its workers: ${missing.join(', ')}`;
   }
   if (msg.permissionMode !== 'dontAsk') return `the run's permission mode is ${String(msg.permissionMode)}, not dontAsk`;
   if (Array.isArray(msg.plugins) && msg.plugins.length) return 'the run loaded plugins';

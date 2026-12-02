@@ -109,7 +109,7 @@ export function parseConfig(raw: unknown): Config {
   }
   if (Object.keys(repos).length === 0) fail('repos must list at least one repository');
   const defaultRepo = str(c.defaultRepo, 'defaultRepo', /^[a-z0-9-]{1,40}$/);
-  if (!repos[defaultRepo]) fail('defaultRepo must be a key of repos');
+  if (!Object.hasOwn(repos, defaultRepo)) fail('defaultRepo must be a key of repos');
   const github = {
     clientId: str(c.github?.clientId, 'github.clientId', /^(Iv[0-9a-zA-Z.]{4,40}|[0-9]{1,12})$/),
     botName: str(c.github?.botName ?? 'gofer[bot]', 'github.botName', /^[a-z0-9-]{1,34}\[bot\]$/),
@@ -152,7 +152,7 @@ export function parseConfig(raw: unknown): Config {
   for (const [alias, m] of Object.entries(c.models as Record<string, any>)) {
     str(alias, 'a models key', /^[a-z][a-z0-9-]{0,30}$/);
     const ws = m?.workers === undefined ? [] : Array.isArray(m.workers) ? m.workers : fail(`models.${alias}.workers must be a list`);
-    for (const w of ws as unknown[]) if (typeof w !== 'string' || !workers[w]) fail(`models.${alias}.workers names ${String(w)}, which is not in workers`);
+    for (const w of ws as unknown[]) if (typeof w !== 'string' || !Object.hasOwn(workers, w)) fail(`models.${alias}.workers names ${String(w)}, which is not in workers`);
     models[alias] = {
       id: pinned(m?.id, `models.${alias}.id`),
       effort: effortOf(m?.effort, `models.${alias}.effort`),
@@ -162,7 +162,7 @@ export function parseConfig(raw: unknown): Config {
     };
   }
   const defaultModel = str(c.defaultModel, 'defaultModel', /^[a-z][a-z0-9-]{0,30}$/);
-  if (!models[defaultModel]) fail('defaultModel must be a key of models');
+  if (!Object.hasOwn(models, defaultModel)) fail('defaultModel must be a key of models');
   for (const m of Object.values(models)) if (m.maxCostCents > limits.maxCostCentsPerDay) fail('a model\'s maxCostCents must fit inside limits.maxCostCentsPerDay');
   const workersEnabled = c.workersEnabled === true;
   const linkAllowlist = list(c.linkAllowlist ?? ['github.com'], 'linkAllowlist', HOST);
