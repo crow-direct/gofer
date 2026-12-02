@@ -42,6 +42,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
   let pr: { number: number; url: string; files: number; added: number; removed: number } | null = null;
   let outcome = 'failed';
   let pushed: string | null = null;
+  let prFailed: string | null = null;
   let result: any = null;
   const dir = join(d.dirs.work, t.id);
   const inflight = new Set<Promise<unknown>>();
@@ -68,6 +69,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
       task: t, config: c, paths, env: d.git, maintainers, github: d.github, slack: d.slack, state: d.state, waiter: d.waiter, gitBase: d.gitBase, log: d.log,
       usage: () => ({ turns: progress.turns, costMicroUsd: progress.costMicroUsd, tokens: progress.tokens }),
       onPushed: (b) => { pushed = b; },
+      onPrFailed: (why) => { prFailed = why; },
       onPr: (p) => { pr = { number: p.number, url: p.url, files: p.gate.paths.length, added: p.gate.added, removed: p.gate.removed }; },
       onBuy: (asked, a) => void post(`Asked Crow to buy ${fromModel(asked.text.replace(/^<@[A-Z0-9]+> get me /, '').replace(/ Ref ops-\d+\.$/, ''), c.linkAllowlist, 300)} Thread: ${asked.link ?? `<#${c.buy!.channel}>`}. ${buyLine(a.state, a.amountBaseUnits, c)}`),
       onLateBuy: (a) => void post(buyLine(a.state, a.amountBaseUnits, c)),
@@ -129,6 +131,10 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
   else if (progress.reason?.startsWith('switch: ')) { outcome = 'stopped'; await post(`Stopped: ${fromModel(progress.reason.slice(8), c.linkAllowlist, 300)}. ${nothing}`); }
   else if (result?.subtype === 'error_max_turns') { outcome = 'stopped'; await post(`Stopped: reached ${c.limits.maxTurns} turns. ${nothing}`); }
   else if (result?.subtype === 'error_max_budget_usd') { outcome = 'stopped'; await post(`Stopped: reached the ${usd(t.model.maxCostCents)} limit for ${t.modelAlias}. ${nothing}`); }
+  else if (result?.subtype === 'success' && !pr && prFailed) {
+    outcome = 'failed';
+    await post(`Failed: the pull request was not opened (${fromModel(prFailed, c.linkAllowlist, 200)}). ${nothing}\n${fromModel(result.result, c.linkAllowlist, 800)}\n${costLine(result, elapsed, t.modelAlias)}`);
+  }
   else if (result?.subtype === 'success') {
     outcome = pr ? 'pr' : 'answer';
     const summary = fromModel(result.result, c.linkAllowlist, 1200);

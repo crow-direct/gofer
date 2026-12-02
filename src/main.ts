@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
@@ -57,9 +57,27 @@ export function proxyOf(env: NodeJS.ProcessEnv): string | undefined {
   return p;
 }
 
+export const KEEP_FAILED_WORK_DAYS = 7;
+
+export function pruneWork(workDir: string, now: number = Date.now()): string[] {
+  const removed: string[] = [];
+  let names: string[] = [];
+  try { names = readdirSync(workDir); } catch { return removed; }
+  for (const name of names) {
+    if (!/^ops-\d{6}$/.test(name)) continue;
+    const path = join(workDir, name);
+    try {
+      if (now - statSync(path).mtimeMs > KEEP_FAILED_WORK_DAYS * 86_400_000) { rmSync(path, { recursive: true, force: true }); removed.push(name); }
+    } catch { continue; }
+  }
+  return removed;
+}
+
 async function mirror(configPath: string): Promise<void> {
   const { config, dirs, github, git } = setup(configPath);
   const { syncMirror } = await import('./git.ts');
+  const pruned = pruneWork(dirs.work);
+  if (pruned.length) console.log(`mirror: removed ${pruned.length} task folder(s) older than ${KEEP_FAILED_WORK_DAYS} days`);
   let failed = 0;
   for (const [key, r] of Object.entries(config.repos)) {
     const url = `https://github.com/${r.owner}/${r.name}.git`;

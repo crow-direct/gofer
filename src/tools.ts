@@ -27,6 +27,7 @@ export interface ToolContext {
   signal: AbortSignal;
   inflight: Set<Promise<unknown>>;
   onPushed: (branch: string) => void;
+  onPrFailed: (why: string) => void;
   onPr: (pr: { number: number; url: string; gate: GateResult }) => void;
   onBuy: (asked: { text: string; link: string | null; amount: string }, answer: BuyAnswer) => void;
   onLateBuy: (answer: BuyAnswer) => void;
@@ -59,7 +60,7 @@ export function prBody(c: { task: TaskInfo; config: Config; gate: GateResult; us
   const ticket = ticketOf(c.task.text);
   const head = [
     `> Written by Gofer, Crow's ops agent (a GitHub App, not a person), for Slack member ${c.task.member} in task ${c.task.id}. A maintainer reviews and merges; the agent never does.`,
-    `> Model ${c.task.modelAlias} (${c.task.model.id}), chosen by the member or the default, ${c.usage.turns} turns, ${c.usage.tokens.toLocaleString('en-US')} tokens, ${usdMicro(c.usage.costMicroUsd)} (estimate) at the time of opening.`,
+    `> Model ${c.task.modelAlias} (${c.task.model.id}), chosen by the member or the default, ${c.usage.turns} turns, ${c.usage.tokens.toLocaleString('en-US')} tokens when the pull request opened. The run's cost is in the Slack thread.`,
     `> Changed paths: ${c.gate.paths.map((p) => `\`${p.replace(/`/g, '')}\``).join(', ')}.`,
     `> New link hosts in the diff: ${c.gate.newHosts.length ? c.gate.newHosts.join(', ') : 'none'}.`,
     '',
@@ -128,7 +129,9 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
       const usage = ctx.usage();
       const body = prBody({ task: ctx.task, config: ctx.config, gate: g, usage }, a);
       if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was pushed.' }, true);
-      const pr = await ctx.github.withToken(owner, name, { contents: 'write', pull_requests: 'write' }, async (token) => {
+      let pr: { number: number; url: string };
+      try {
+        pr = await ctx.github.withToken(owner, name, { contents: 'write', pull_requests: 'write' }, async (token) => {
         if (ctx.signal.aborted) throw new Error('the task was stopped before the push');
         await pushBranch(ctx.env, ctx.paths, `${ctx.gitBase}/${owner}/${name}.git`, branch, token);
         ctx.onPushed(branch);
@@ -136,7 +139,13 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
         const opened = await ctx.github.draftPull(token, owner, name, { title: a.title, head: branch, base, body });
         await ctx.github.label(token, owner, name, opened.number, 'agent').catch((e) => ctx.log('github.label_failed', { task: ctx.task.id, why: (e as Error).message }));
         return opened;
-      });
+        });
+      } catch (e) {
+        const why = (e as Error).message;
+        ctx.log('pr.failed', { task: ctx.task.id, why });
+        ctx.onPrFailed(why);
+        return reply({ error: `The pull request was not opened: ${why}. Your clone is deleted when this task ends, so a retry is a new task.` }, true);
+      }
       ctx.log('pr.opened', { task: ctx.task.id, number: pr.number, branch });
       ctx.onPr({ ...pr, gate: g });
       return reply({ opened: true, number: pr.number, url: pr.url, files: g.paths.length, added: g.added, removed: g.removed });

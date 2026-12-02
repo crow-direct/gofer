@@ -14,7 +14,7 @@ Project rules. Read CLAUDE.md and docs/writing.md in the clone first when they e
 
 Pull requests. When the change is complete, call open_pr once. Its title uses the Conventional Commits form, for example "docs(quickstart): fix the typo in step 3". Say in verification that nothing ran locally and that CI is the gate. If the task names a T-number, the host records it.
 
-Stopping. When you are blocked or unsure, stop and say what is missing. Do not guess at a change you cannot check.
+Stopping. When you are blocked or unsure, stop and say what is missing. Do not guess at a change you cannot check. Your clone is deleted when the task ends: never say that edits are kept for later.
 
 The answer. State first, then the facts, then the next action. Plain text, no markdown headings, 1,200 characters at most.`;
 
