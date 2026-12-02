@@ -15,11 +15,25 @@ export interface BuyConfig {
   catalogue: string;
 }
 
-export interface Limits {
-  model: string;
-  effort: 'low' | 'medium' | 'high';
-  maxTurns: number;
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** One model a member may pick, by its alias. The config is the allowlist; the host always passes the pinned ID. */
+export interface ModelConfig {
+  id: string;
+  effort: Effort;
+  /** This model's limit per task, in whole US cents. */
   maxCostCents: number;
+  /** The output price, in whole US cents per million tokens; the fallback estimate when a run ends without a result. */
+  outputCentsPerMTok: number;
+  /** Worker names this model may hand steps to. Empty: no Agent tool in its runs. */
+  workers: string[];
+}
+
+/** A read-only worker on an Anthropic model (addendum, section 13). The host builds its definition. */
+export interface WorkerConfig { provider: 'anthropic'; id: string; effort: Effort; maxTurns: number }
+
+export interface Limits {
+  maxTurns: number;
   maxWallSec: number;
   maxCostCentsPerDay: number;
   maxTaskChars: number;
@@ -34,6 +48,11 @@ export interface Config {
   defaultRepo: string;
   github: { clientId: string; botName: string; botEmail: string };
   buy: BuyConfig | null;
+  models: Record<string, ModelConfig>;
+  defaultModel: string;
+  workers: Record<string, WorkerConfig>;
+  /** Off until the live gate of the addendum's section 13 passes: a guard denial with an agent_id, and a cost stop while a worker runs. */
+  workersEnabled: boolean;
   limits: Limits;
   linkAllowlist: string[];
 }
@@ -46,7 +65,19 @@ const USER = /^[UW][A-Z0-9]{6,}$/;
 const BOT = /^B[A-Z0-9]{6,}$/;
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-const MODEL = /^claude-[a-z0-9-]+$/;
+const MODEL = /^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/;
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** Names that move with each release. A pinned ID is never one of these, and never holds "latest". */
+const MOVING = /latest|^(?:claude-)?(?:sonnet|opus|haiku|fable)$|^claude-(?:sonnet|opus|haiku|fable)-latest$/;
+const pinned = (v: unknown, name: string): string => {
+  if (typeof v !== 'string' || !MODEL.test(v) || MOVING.test(v)) fail(`${name} must be a pinned model ID such as claude-sonnet-5-5, never an alias or latest`);
+  return v as string;
+};
+const effortOf = (v: unknown, name: string) => {
+  const e = v ?? 'medium';
+  if (!EFFORTS.includes(e as string)) fail(`${name} must be one of ${EFFORTS.join(', ')}`);
+  return e as Effort;
+};
 
 const fail = (why: string): never => { throw new ConfigError(`config: ${why}`); };
 const int = (v: unknown, name: string, min: number, max: number): number => {
@@ -103,21 +134,39 @@ export function parseConfig(raw: unknown): Config {
     if (opsChannels.includes(buy.channel)) fail('buy.channel must not be an ops channel');
   }
   const l = c.limits ?? {};
-  const effort = l.effort ?? 'medium';
-  if (!['low', 'medium', 'high'].includes(effort)) fail('limits.effort must be low, medium or high');
-  if (typeof l.model !== 'string' || !MODEL.test(l.model) || /latest/.test(l.model)) fail('limits.model must be a pinned model ID, never an alias or latest');
   const limits: Limits = {
-    model: l.model,
-    effort,
     maxTurns: int(l.maxTurns, 'limits.maxTurns', 1, 500),
-    maxCostCents: int(l.maxCostCents, 'limits.maxCostCents', 1, 100_000),
     maxWallSec: int(l.maxWallSec, 'limits.maxWallSec', 30, 86_400),
     maxCostCentsPerDay: int(l.maxCostCentsPerDay, 'limits.maxCostCentsPerDay', 1, 1_000_000),
     maxTaskChars: int(l.maxTaskChars, 'limits.maxTaskChars', 1, 40_000),
     queue: int(l.queue, 'limits.queue', 0, 100),
   };
+  const workers: Record<string, WorkerConfig> = {};
+  for (const [name, w] of Object.entries((c.workers ?? {}) as Record<string, any>)) {
+    str(name, 'a workers key', /^[a-z][a-z0-9-]{0,30}$/);
+    if (w?.provider !== 'anthropic') fail(`workers.${name}.provider must be anthropic; workers at other providers come later`);
+    workers[name] = { provider: 'anthropic', id: pinned(w.id, `workers.${name}.id`), effort: effortOf(w.effort, `workers.${name}.effort`), maxTurns: int(w.maxTurns, `workers.${name}.maxTurns`, 1, 100) };
+  }
+  if (!c.models || typeof c.models !== 'object' || Object.keys(c.models).length === 0) fail('models must list at least one model');
+  const models: Record<string, ModelConfig> = {};
+  for (const [alias, m] of Object.entries(c.models as Record<string, any>)) {
+    str(alias, 'a models key', /^[a-z][a-z0-9-]{0,30}$/);
+    const ws = m?.workers === undefined ? [] : Array.isArray(m.workers) ? m.workers : fail(`models.${alias}.workers must be a list`);
+    for (const w of ws as unknown[]) if (typeof w !== 'string' || !workers[w]) fail(`models.${alias}.workers names ${String(w)}, which is not in workers`);
+    models[alias] = {
+      id: pinned(m?.id, `models.${alias}.id`),
+      effort: effortOf(m?.effort, `models.${alias}.effort`),
+      maxCostCents: int(m?.maxCostCents, `models.${alias}.maxCostCents`, 1, 100_000),
+      outputCentsPerMTok: int(m?.outputCentsPerMTok, `models.${alias}.outputCentsPerMTok`, 1, 1_000_000),
+      workers: ws as string[],
+    };
+  }
+  const defaultModel = str(c.defaultModel, 'defaultModel', /^[a-z][a-z0-9-]{0,30}$/);
+  if (!models[defaultModel]) fail('defaultModel must be a key of models');
+  for (const m of Object.values(models)) if (m.maxCostCents > limits.maxCostCentsPerDay) fail('a model\'s maxCostCents must fit inside limits.maxCostCentsPerDay');
+  const workersEnabled = c.workersEnabled === true;
   const linkAllowlist = list(c.linkAllowlist ?? ['github.com'], 'linkAllowlist', HOST);
-  return { teamId, opsChannels, members, repos, defaultRepo, github, buy, limits, linkAllowlist };
+  return { teamId, opsChannels, members, repos, defaultRepo, github, buy, models, defaultModel, workers, workersEnabled, limits, linkAllowlist };
 }
 
 /** Refuses a file that group or others can read: the config names IDs only, but its mode is the habit the key file needs too. */

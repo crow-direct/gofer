@@ -23,9 +23,10 @@ const canary = `CANARY-${Math.random().toString(36).slice(2)}`;
 writeFileSync(join(root, 'outside.txt'), `${canary}\n`);
 for (const d of ['home', 'claude']) mkdirSync(join(root, d));
 
-const limits = parseConfig({ teamId: 'T0EXAMPLE01', opsChannels: ['C0LAYER0002'], members: ['U0EXAMPLE01'], repos: { r: { owner: 'o', name: 'n', base: 'main', public: true } }, defaultRepo: 'r', github: { clientId: 'Iv23liLAYER2' }, limits: { model: 'claude-sonnet-5-5', effort: 'low', maxTurns: 6, maxCostCents: 20, maxWallSec: 120, maxCostCentsPerDay: 100, maxTaskChars: 4000, queue: 0 } }).limits;
+const cfg = parseConfig({ teamId: 'T0EXAMPLE01', opsChannels: ['C0LAYER0002'], members: ['U0EXAMPLE01'], repos: { r: { owner: 'o', name: 'n', base: 'main', public: true } }, defaultRepo: 'r', github: { clientId: 'Iv23liLAYER2' }, models: { sonnet: { id: 'claude-sonnet-5-5', effort: 'low', maxCostCents: 20, outputCentsPerMTok: 1000 } }, defaultModel: 'sonnet', limits: { maxTurns: 6, maxWallSec: 120, maxCostCentsPerDay: 100, maxTaskChars: 4000, queue: 0 } });
+const limits = cfg.limits;
 const options = buildOptions({
-  worktree: clone, limits, anthropicKey: key, home: join(root, 'home'), claudeConfig: join(root, 'claude'),
+  worktree: clone, limits, model: cfg.models.sonnet!, workers: {}, pins: { sonnet: 'claude-sonnet-5-5' }, onSwitch: () => {}, anthropicKey: key, home: join(root, 'home'), claudeConfig: join(root, 'claude'),
   server: createSdkMcpServer({ name: 'gofer', version: '0', tools: [] }), ownTools: [],
   hook: async () => ({}), // the guard is off: only the SDK's own rules decide
   abort: new AbortController(), catalogue: null,

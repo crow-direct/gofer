@@ -7,9 +7,10 @@ import { commit, stageAll } from '../src/git.ts';
 import { runTask, type Progress } from '../src/task.ts';
 import type { TaskInfo } from '../src/tools.ts';
 import { bareRemote, config, crowAnswer, deps, FakeSlack, fakeQuery, initMessage, MEMBER, newPlayed, OPS, PROC, startGitHub, tmp, type GhStandIn, type Step } from './helpers.ts';
+import { taskInfo } from './helpers.ts';
 
 const c = config();
-const info = (text = 'fix the typo in step 3 of docs/quickstart.md', id = 'ops-000001'): TaskInfo => ({ id, member: MEMBER, text, repoKey: 'crow', repo: c.repos.crow!, channel: OPS, thread: '1764669000.000100' });
+const info = (text = 'fix the typo in step 3 of docs/quickstart.md', id = 'ops-000001'): TaskInfo => taskInfo(c, { text, id });
 const progress = (): Progress => ({ state: 'waiting', turns: 0, costMicroUsd: 0, since: Date.now(), stoppedBy: null, stopAt: null, reason: null, tokens: 0 });
 const gh: GhStandIn[] = [];
 after(async () => { for (const g of gh) await g.close(); });
@@ -49,7 +50,7 @@ describe('a task end to end', () => {
     assert.deepEqual(s.g.requests.find((r) => r.path.endsWith('/labels'))!.body, { labels: ['agent'] });
     const done = s.slack.texts(OPS).at(-1)!;
     assert.match(done, /^Done\. Draft PR 913 is open: https:\/\/github\.com\/rafaeldavid\/crow\/pull\/913\. 1 file changed, 1 lines added, 1 removed\./);
-    assert.match(done, /Cost: 0\.42 USD \(estimate\)/);
+    assert.match(done, /Cost on sonnet: 0\.42 USD \(estimate\)/);
     assert.equal(existsSync(join(s.root, 'work', 'ops-000001')), false, 'the clone is removed after success');
     assert.equal(rec.costMicroUsd, 420_000);
     assert.equal(rec.inputTokens, 1000);
@@ -85,7 +86,7 @@ describe('a task end to end', () => {
   });
 
   it('reports the turn and cost limits, and keeps the clone for review', async () => {
-    for (const [err, said] of [['error_max_turns', /^Stopped: reached 40 turns\. Nothing was pushed\.$/], ['error_max_budget_usd', /^Stopped: reached the 2\.00 USD limit\. Nothing was pushed\.$/]] as const) {
+    for (const [err, said] of [['error_max_turns', /^Stopped: reached 40 turns\. Nothing was pushed\.$/], ['error_max_budget_usd', /^Stopped: reached the 2\.00 USD limit for sonnet\. Nothing was pushed\.$/]] as const) {
       const s = await setup([fix, { error: err }]);
       const rec = await runTask(s.d, info(), new AbortController(), progress());
       assert.equal(rec.outcome, 'stopped');
@@ -137,7 +138,9 @@ describe('a task end to end', () => {
     assert.equal(o.maxTurns, 40);
     assert.equal(o.maxBudgetUsd, 2);
     assert.equal(o.model, 'claude-sonnet-5-5');
-    assert.deepEqual(Object.keys(o.env!).sort(), ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR', 'ENABLE_TOOL_SEARCH', 'HOME', 'PATH']);
+    assert.deepEqual(Object.keys(o.env!).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR', 'ENABLE_TOOL_SEARCH', 'HOME', 'PATH']);
+    assert.equal(o.env!.ANTHROPIC_DEFAULT_FABLE_MODEL, 'claude-fable-5-2');
+    assert.equal(o.agents, undefined, 'no subagents while workers are off');
     assert.ok(!Object.values(o.env!).some((v) => /xox|ghs_|BEGIN/.test(String(v))), 'no Slack or GitHub secret reaches the subprocess');
     assert.equal(o.hooks!.PreToolUse![0]!.onFailure, 'block');
     assert.ok(o.disallowedTools!.includes('Bash') && o.disallowedTools!.includes('WebFetch'));
@@ -186,7 +189,7 @@ describe('a purchase inside a task', () => {
     };
     await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
     const asked = s.slack.posts.find((p) => p.channel === PROC)!;
-    assert.equal(asked.text, '<@U0CNMKJ2Z6H> get me squares.csv with 6 rows under 3.00 tUSDC. Purpose: table for the market slide. Ref ops-000001.');
+    assert.equal(asked.text, '<@U0EXAMPLE02> get me squares.csv with 6 rows under 3.00 tUSDC. Purpose: table for the market slide. Ref ops-000001.');
     assert.deepEqual(s.played.results[0]!.out, { state: 'released', jobId: `slack-${PROC}-${asked.ts}`, amountBaseUnits: '2500000', thread: `https://example.slack.com/archives/${PROC}/p${asked.ts.replace('.', '')}` });
     assert.match(s.slack.texts(OPS).join('\n'), /Crow: delivered and paid, 2\.50 tUSDC\./);
   });
@@ -197,7 +200,7 @@ describe('a purchase inside a task', () => {
     await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
     const asked = s.slack.posts.find((p) => p.channel === PROC && !p.thread_ts)!;
     const nudges = s.slack.posts.filter((p) => p.channel === PROC && p.thread_ts === asked.ts);
-    assert.deepEqual(nudges.map((n) => n.text), ['<@U0CNMKJ2Z6H> status']);
+    assert.deepEqual(nudges.map((n) => n.text), ['<@U0EXAMPLE02> status']);
     assert.equal(s.played.results[0]!.out.state, 'pending');
     s.d.waiter!.accept(crowAnswer(asked.ts, [['job', `slack-${PROC}-${asked.ts}`], ['state', 'needs_approval'], ['amount', '3 tUSDC']], '<@U0X> <@U0GOFERBOT> Approval needed'));
     assert.equal(s.slack.texts(OPS).at(-1), 'Crow: needs approval. An approver decides in #procurement.');

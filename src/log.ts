@@ -34,6 +34,12 @@ export interface UsageRecord {
   end: string;
   outcome: string;
   model: string;
+  /** The alias the member chose, or the default. */
+  alias: string;
+  /** Estimated cost per model ID that ran, in micro-USD, from the result's modelUsage. */
+  models: Record<string, number>;
+  /** Model IDs that ran but are neither the task's model nor one of its workers. */
+  unexpected: string[];
   turns: number;
   durationMs: number;
   inputTokens: number;

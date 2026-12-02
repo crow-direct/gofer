@@ -23,7 +23,7 @@ function make(o: { runner?: Runner; cfg?: ReturnType<typeof config>; state?: Sta
   const intake = new Intake(c, slack, state, GOFER_USER, runner, waiter, (e) => logs.push(e));
   return { intake, slack, state, runs, waiter, logs };
 }
-const rec = (id: string, cost = 0) => ({ task: id, member: MEMBER, repo: 'r', start: new Date().toISOString(), end: new Date().toISOString(), outcome: 'answer', model: 'm', turns: 1, durationMs: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: cost, pr: null });
+const rec = (id: string, cost = 0) => ({ task: id, member: MEMBER, repo: 'r', start: new Date().toISOString(), end: new Date().toISOString(), outcome: 'answer', model: 'm', alias: 'sonnet', models: {}, unexpected: [], turns: 1, durationMs: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: cost, pr: null });
 
 describe('intake', () => {
   it('starts a task for a listed member in #ops and says so in the thread', async () => {
@@ -31,7 +31,7 @@ describe('intake', () => {
     await m.intake.onEnvelope(envelope(mention('fix the typo')));
     await m.intake.drained();
     assert.deepEqual(m.runs, [{ id: 'ops-000001', text: 'fix the typo', repo: 'crow' }]);
-    assert.equal(m.slack.posts[0]!.text, 'Got it. Task ops-000001 on rafaeldavid/crow. Limits: 40 turns, 2.00 USD, 20 min.');
+    assert.equal(m.slack.posts[0]!.text, 'Got it. Task ops-000001 on rafaeldavid/crow with sonnet (claude-sonnet-5-5). Limits: 40 turns, 2.00 USD, 20 min.');
     assert.equal(m.slack.posts[0]!.thread_ts, m.slack.posts[0]!.thread_ts);
   });
 
