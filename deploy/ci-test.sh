@@ -33,11 +33,19 @@ as_gofer sh -c 'echo {} > /etc/crow/gofer-config.json' 2>/dev/null && fail "gofe
 as_gofer sh -c 'cat /etc/crow/secrets.manifest' >/dev/null 2>&1 && fail "gofer can read the secrets manifest"
 ok "code, config and manifest are out of Gofer's reach"
 
-as_gofer curl -sS -m 10 -o /dev/null https://api.github.com/zen 2>/dev/null && fail "gofer reached GitHub without the proxy"
-[ "$(as_gofer curl -sS -m 20 -x http://127.0.0.1:3128 -o /dev/null -w '%{http_code}' https://api.github.com/zen)" = 200 ] || fail "gofer could not reach GitHub through the proxy"
-as_gofer curl -sS -m 10 -x http://127.0.0.1:3128 -o /dev/null https://example.com 2>/dev/null && fail "the proxy let gofer reach example.com"
+as_gofer curl -sS -m 10 -o /dev/null https://github.com 2>/dev/null && fail "gofer reached GitHub without the proxy"
+tunnel() { as_gofer curl -s -m 20 -x http://127.0.0.1:3128 -o /dev/null -w '%{http_connect}' "$1" || true; }
+expect_tunnel() {
+  local got
+  got="$(tunnel "$1")"
+  [ "$got" = "$2" ] || { printf 'ci-test: the proxy answered CONNECT for %s with %s, expected %s\n' "$1" "$got" "$2"; tail -n 5 /var/log/squid/access.log; fail "$3"; }
+}
+expect_tunnel https://api.github.com/zen 200 "gofer could not open a tunnel to api.github.com through the proxy"
+expect_tunnel https://github.com 200 "gofer could not open a tunnel to github.com through the proxy"
+expect_tunnel https://example.com 403 "the proxy let gofer reach example.com"
+expect_tunnel https://140.82.112.3 403 "the proxy allowed an address instead of a name"
+expect_tunnel https://github.com:8443 403 "the proxy allowed a port other than 443"
 [ "$(as_gofer curl -s -m 10 -x http://127.0.0.1:3128 -o /dev/null -w '%{http_code}' http://slack.com || true)" = 403 ] || fail "the proxy allowed plain HTTP"
-as_gofer curl -sS -m 10 -x http://127.0.0.1:3128 -o /dev/null https://140.82.112.3 2>/dev/null && fail "the proxy allowed an address instead of a name"
 ok "egress: the proxy only, and through it only the listed hosts on 443"
 
 cat > /usr/local/sbin/op <<'EOF'
