@@ -42,8 +42,10 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
   const start = now();
   let pr: { number: number; url: string; files: number; added: number; removed: number } | null = null;
   let outcome = 'failed';
+  let pushed: string | null = null;
   let result: any = null;
   const dir = join(d.dirs.work, t.id);
+  const inflight = new Set<Promise<unknown>>();
   const wall = setTimeout(() => { progress.reason = 'wall'; abort.abort(); }, c.limits.maxWallSec * 1000);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -57,8 +59,10 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     for (const p of ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS']) owners += `${(await showBase(d.git, paths, p)) ?? ''}\n`;
     const maintainers = codeownersPaths(owners);
     const { server, names } = buildServer({
+      signal: abort.signal, inflight,
       task: t, config: c, paths, env: d.git, maintainers, github: d.github, slack: d.slack, state: d.state, waiter: d.waiter, gitBase: d.gitBase, log: d.log,
       usage: () => ({ turns: progress.turns, costMicroUsd: progress.costMicroUsd, tokens: progress.tokens }),
+      onPushed: (b) => { pushed = b; },
       onPr: (p) => { pr = { number: p.number, url: p.url, files: p.gate.paths.length, added: p.gate.added, removed: p.gate.removed }; },
       onBuy: (asked, a) => void post(`Asked Crow to buy ${fromModel(asked.text.replace(/^<@[A-Z0-9]+> get me /, '').replace(/ Ref ops-\d+\.$/, ''), c.linkAllowlist, 300)} Thread: ${asked.link ?? `<#${c.buy!.channel}>`}. ${buyLine(a.state, a.amountBaseUnits, c)}`),
       onLateBuy: (a) => void post(buyLine(a.state, a.amountBaseUnits, c)),
@@ -83,9 +87,16 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
   } finally {
     clearTimeout(wall);
   }
+  // A tool call that started before a stop finishes (or refuses) before the task reports what was pushed.
+  await Promise.allSettled([...inflight]);
+  if (!result && progress.tokens > 0) {
+    // No result message, so no cost from the SDK: estimate it from the tokens seen, at Sonnet 5.5's prices (spec, section 13),
+    // counting every token at the output price, capped at the task's own limit, so the daily limit does not undercount.
+    progress.costMicroUsd = Math.max(progress.costMicroUsd, Math.min(progress.tokens * 10, c.limits.maxCostCents * 10_000));
+  }
 
   const elapsed = now() - start;
-  const nothing = pr ? `Draft PR ${(pr as any).number} stays open: ${(pr as any).url}.` : 'Nothing was pushed.';
+  const nothing = pr ? `Draft PR ${(pr as any).number} stays open: ${(pr as any).url}.` : pushed ? `Branch ${pushed} was pushed; no pull request was opened.` : 'Nothing was pushed.';
   if (progress.stoppedBy) { outcome = 'stopped'; await post(`Stopped by <@${progress.stoppedBy}> at ${hhmm(progress.stopAt ?? now())} UTC. ${nothing}`); }
   else if (progress.reason === 'wall') { outcome = 'stopped'; await post(`Stopped: reached the ${Math.round(c.limits.maxWallSec / 60)} min limit. ${nothing}`); }
   else if (progress.reason?.startsWith('init: ')) { outcome = 'refused'; await post(`Refused: ${progress.reason.slice(6)}. The run was stopped before any tool call. Nothing was pushed.`); }

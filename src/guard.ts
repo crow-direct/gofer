@@ -8,7 +8,8 @@ export const FILE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'] as const;
 export const OWN_TOOLS = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr', 'mcp__gofer__ask_crow_to_buy'] as const;
 
 /** Paths the agent may never change, whatever the repository says. CODEOWNERS paths of the base commit are added. */
-export const ALWAYS_MAINTAINERS = ['/.github/', '/.claude/', '/CLAUDE.md', '/.gitmodules', '/.gitattributes'];
+/** Patterns without a leading slash match at any depth, so a nested CLAUDE.md or .gitattributes is caught too. */
+export const ALWAYS_MAINTAINERS = ['/.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md', '.gitmodules', '.gitattributes', 'CODEOWNERS'];
 
 export interface GuardSpec {
   worktree: string;
@@ -37,6 +38,10 @@ export function protectedPath(rel: string, patterns: string[]): boolean {
 export const gitPath = (rel: string): boolean => rel.split(/[\\/]/).some((s) => s.toLowerCase() === '.git');
 
 const SECRET_FILE = (name: string) => { const n = name.toLowerCase(); return n === '.env' || n.startsWith('.env.') || n.endsWith('.pem') || n.endsWith('.key'); };
+/** A search pattern that could select an environment file, a key file or the .git pointer. */
+const SECRET_GLOB = /(^|[\\/{,*])\.env|\.git($|[\\/{,*}])|\.(pem|key)($|[}*,])/i;
+/** Write paths must be plain ASCII: the file system folds some letters (the long s, U+017F, becomes s), so a check on the typed name could miss the real one. */
+const ASCII_PATH = /^[\x20-\x7e]+$/;
 
 /** Resolves a path against the clone and follows symbolic links on the part that exists. Null when it leaves the clone. */
 export function insideClone(root: string, p: string): string | null {
@@ -75,16 +80,18 @@ export function decide(spec: GuardSpec, tool: string, input: unknown): string | 
       if (gitPath(rel)) return 'Gofer does not read the .git folder';
       return null;
     }
+    if (!ASCII_PATH.test(i.file_path)) return 'Gofer writes only plain ASCII paths';
     if (rel === '' || gitPath(rel)) return 'Gofer does not write into .git';
     if (protectedPath(rel, spec.maintainers)) return `${rel} is a maintainers-only path`;
     return null;
   }
   if (tool === 'Glob' || tool === 'Grep') {
-    for (const key of ['path']) {
-      if (i[key] === undefined) continue;
-      if (typeof i[key] !== 'string') return `${key} must be text`;
-      if (insideClone(spec.worktree, i[key] as string) === null) return 'the path is outside the task folder';
-      if (gitPath(insideClone(spec.worktree, i[key] as string)!)) return 'Gofer does not search the .git folder';
+    if (i.path !== undefined) {
+      if (typeof i.path !== 'string') return 'path must be text';
+      const rel = insideClone(spec.worktree, i.path);
+      if (rel === null) return 'the path is outside the task folder';
+      if (gitPath(rel)) return 'Gofer does not search the .git folder';
+      if (SECRET_FILE(basename(rel))) return 'Gofer does not read key or environment files';
     }
     for (const key of ['pattern', 'glob']) {
       const v = i[key];
@@ -92,6 +99,7 @@ export function decide(spec: GuardSpec, tool: string, input: unknown): string | 
       if (typeof v !== 'string') return `${key} must be text`;
       if (tool === 'Grep' && key === 'pattern') continue; // a regular expression over contents, not a path
       if (v.startsWith('/') || v.startsWith('~') || v.split(/[\\/]/).includes('..')) return `${key} must stay inside the task folder`;
+      if (SECRET_GLOB.test(v)) return `${key} must not select key, environment or .git files`;
     }
     return null;
   }

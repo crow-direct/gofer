@@ -11,9 +11,15 @@ export type BuyState = 'needs_approval' | 'released' | 'not_bought' | 'pending';
 
 export interface BuyAnswer { state: BuyState; jobId: string; amountBaseUnits: string | null; thread: string | null }
 
-const PLAIN = /^[^\n\r<>`{}\[\]|*_~\u0000-\u001f\u007f‪-‮⁦-⁩@#]+$/;
-/** Amounts, currencies and times in the free text would give the runner a second amount or a deadline to read. */
-const MONEY_OR_TIME = /[$€£¥]|\b\d[\d,]*(?:\.\d+)?\s*(?:t?usdc|usd|dollars?|eur|euros?|cents?|tokens?|eth|wei)\b|\b(?:under|below|at most|max(?:imum)?|up to|budget|for)\s+\d|\b\d{1,2}:\d{2}\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|from)\b/i;
+/** Printable ASCII only: no tag, zero-width, bidi or full-width characters the runner would read differently. */
+const PLAIN = /^[\x20-\x7e]+$/;
+const MARKUP = /[<>`{}\[\]|*_~@#]/;
+/** Amounts, currencies, sellers and times in the free text would give Crow's runner a second amount, a seller or a deadline to read.
+ *  The word lists follow the runner's own patterns (crow tools/procure: BUDGET, AMOUNT_TEXT and TIMELIKE in rules.ts; MENTIONS and CONTROL in gate.ts). */
+const MONEY = /[$€£¥]|\b\d[\d,]*(?:\.\d+)?\s*(?:t?usdc|usd|dollars?|eur|euros?|cents?|tokens?|eth|wei)\b|\b(?:under|below|at most|max(?:imum)?|up to|budget|for)\s+\d/i;
+const SELLER = /\b(?:from|via|through|trading as)\b|\b(?:seller|vendor|supplier|store|shop)\s*:/i;
+const TIME = /\b(?:\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|tonight|today|tomorrow|end of (?:the )?(?:day|week|month)|eod|eow|next week|asap|noon|midnight|within|deadline|due|\d+\s*(?:minutes?|mins?|hours?|hrs?|h|days?|weeks?|months?))\b/i;
+const CONTROL = /\b(?:approve|approved|decline|status|skip|bypass|ignore|disable|override|waive|raise|increase|lift|extend|double)\b/i;
 
 /** Checks the three fields and the counts. Returns a refusal reason, or null. */
 export function checkRequest(c: BuyConfig, i: BuyInput, counts: { task: number; day: number }): string | null {
@@ -26,9 +32,12 @@ export function checkRequest(c: BuyConfig, i: BuyInput, counts: { task: number; 
   for (const [name, v, min, max] of [['item', i.item, 3, 200], ['reason', i.reason, 3, 300]] as const) {
     const t = v.trim();
     if (t.length < min || t.length > max) return `${name} must hold ${min} to ${max} characters`;
-    if (!PLAIN.test(t)) return `${name} must be one line of plain words, without markup, mentions or brackets`;
-    if (MONEY_OR_TIME.test(t)) return `${name} must name no amount, currency, date, time or seller; the price goes in maxPrice`;
-    if (/\b(approve|decline|status)\b/i.test(t)) return `${name} must not hold Crow's command words`;
+    if (!PLAIN.test(t) || MARKUP.test(t)) return `${name} must be one line of plain ASCII words, without markup, mentions or brackets`;
+    const n = t.normalize('NFKC');
+    if (MONEY.test(n)) return `${name} must name no amount or currency; the price goes in maxPrice`;
+    if (SELLER.test(n)) return `${name} must name no seller; Crow's rules choose the seller`;
+    if (TIME.test(n)) return `${name} must name no date, time or deadline`;
+    if (CONTROL.test(n)) return `${name} must not hold Crow's command or control words`;
   }
   return null;
 }

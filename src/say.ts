@@ -5,10 +5,28 @@ export const esc = (t: unknown): string => String(t ?? '').replace(/&/g, '&amp;'
 
 const URL_RE = /\b(?:https?|ftp|file|data|javascript|mailto|slack):[^\s<>"'`)\]]*/gi;
 
+/** Invisible characters a reader cannot see and a model reads: Unicode tags, zero-width and bidi controls. */
+export const HIDDEN = /[\u{E0000}-\u{E007F}\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u00AD]/u;
+export const stripHidden = (t: string): string => t.replace(new RegExp(HIDDEN.source, 'gu'), '');
+
+/** Decodes HTML character references, so an encoded scheme ("https&#58;//") is seen for what a renderer makes of it. */
+export function decodeEntities(t: string): string {
+  const named: Record<string, string> = { colon: ':', sol: '/', period: '.', lpar: '(', rpar: ')', lsqb: '[', rsqb: ']', lbrack: '[', rbrack: ']', excl: '!', quot: '"', apos: "'", amp: '&', lt: '<', gt: '>', nbsp: ' ', tab: ' ', newline: ' ' };
+  let out = t;
+  for (let i = 0; i < 3; i++) {
+    out = out.replace(/&#x([0-9a-f]{1,6});?/gi, (_, h) => safeChar(parseInt(h, 16))).replace(/&#(\d{1,7});?/g, (_, d) => safeChar(Number(d))).replace(/&([a-z]{2,8});/gi, (m, n) => named[n.toLowerCase()] ?? m);
+  }
+  return out;
+}
+const safeChar = (n: number) => (n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '');
+
+/** Bare domains Slack may turn into links: a dotted host followed by a path, or ending in a common top-level domain. */
+const BARE = /\b(?:[a-z0-9-]+\.)+[a-z]{2,24}(?=\/)[^\s<>"'`)\]]*|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|co|dev|app|xyz|me|info|biz|example|link|site|online|top|ru|cn)\b/gi;
+
 /** Replaces every URL whose host is not on the allowlist (or a subdomain of one) with "[link removed]". */
 export function scrubLinks(text: string, allow: string[]): string {
   return text.replace(URL_RE, (u) => (allowedUrl(u, allow) ? u : '[link removed]'))
-    .replace(/\bwww\.[^\s<>"'`)\]]+/gi, (u) => (allowedUrl(`https://${u}`, allow) ? u : '[link removed]'));
+    .replace(BARE, (u, at: number, all: string) => (all[at - 1] === '/' || all.slice(Math.max(0, at - 3), at) === '://' || allowedUrl(`https://${u}`, allow) ? u : '[link removed]'));
 }
 
 export function allowedUrl(u: string, allow: string[]): boolean {
@@ -32,7 +50,7 @@ export function linkHosts(text: string): string[] {
 export const cut = (t: string, n: number): string => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
 
 /** Model or repository text, made safe for a Slack post. */
-export const fromModel = (t: unknown, allow: string[], n = 1200): string => esc(cut(scrubLinks(String(t ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f‪-‮⁦-⁩]/g, ''), allow), n));
+export const fromModel = (t: unknown, allow: string[], n = 1200): string => esc(cut(scrubLinks(stripHidden(decodeEntities(String(t ?? ''))).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ''), allow), n));
 
 /** Base units, as a decimal string, to the token's display form: "3000000" with 6 decimals is "3.00". Exact, no float. */
 export function units(base: string, decimals: number): string {

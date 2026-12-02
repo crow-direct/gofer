@@ -8,7 +8,7 @@ import { gate, type GateResult } from './gate.ts';
 import { commit, diffCached, pushBranch, stageAll, type GitEnv, type GitPaths } from './git.ts';
 import type { GitHub } from './github.ts';
 import type { Logger, State } from './log.ts';
-import { scrubLinks, units, usdMicro } from './say.ts';
+import { decodeEntities, HIDDEN, scrubLinks, stripHidden, units, usdMicro } from './say.ts';
 import type { Slack } from './slack.ts';
 
 export interface TaskInfo { id: string; member: string; text: string; repoKey: string; repo: RepoConfig; channel: string; thread: string }
@@ -26,6 +26,11 @@ export interface ToolContext {
   gitBase: string;
   log: Logger;
   usage: () => { turns: number; costMicroUsd: number; tokens: number };
+  /** Aborted by a member's stop or the wall-time limit. A tool already running checks it before each step that leaves the machine. */
+  signal: AbortSignal;
+  /** Tool calls still running; the task waits for them before it reports. */
+  inflight: Set<Promise<unknown>>;
+  onPushed: (branch: string) => void;
   onPr: (pr: { number: number; url: string; gate: GateResult }) => void;
   onBuy: (asked: { text: string; link: string | null; amount: string }, answer: BuyAnswer) => void;
   onLateBuy: (answer: BuyAnswer) => void;
@@ -47,7 +52,15 @@ export function branchName(taskId: string, text: string): string {
 /** The T-number the member named, or null. Only the member's text counts, never the model's. */
 export const ticketOf = (text: string): string | null => /\bT-(\d{2,5})\b/.exec(text)?.[0] ?? null;
 
-const safeLine = (t: string, allow: string[]) => scrubLinks(t, allow).replace(/!\[[^\]]*\]\([^)]*\)/g, '[image removed]').replace(/<\/?[a-z][^>]*>/gi, '').replace(/@(?=[A-Za-z0-9-])/g, '@​').replace(/[\r\u0000-\u0008\u000b-\u001f]/g, '');
+/** One line of model text for the pull request: decoded, invisible characters removed, no image, no HTML, no off-list link, no ping, no issue closing. */
+export const safeLine = (t: string, allow: string[]) => {
+  let x = stripHidden(decodeEntities(t)).replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').replace(/`/g, "'");
+  x = x.replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?/g, '[image removed]').replace(/^\s{0,3}\[[^\]]+\]:\s*\S+/g, '[reference removed]').replace(/<\/?[a-z!][^>]*>?/gi, '');
+  x = scrubLinks(x, allow);
+  x = x.replace(/(^|[^\w`])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9._-]+)?)/g, '$1`$2`');
+  x = x.replace(/(\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+)([\w./-]*#\d+)/gi, '$1`$2`');
+  return x;
+};
 
 export function prBody(c: { task: TaskInfo; config: Config; gate: GateResult; usage: { turns: number; costMicroUsd: number; tokens: number } }, f: { why: string; changes: string[]; scope: string; verification: string }): string {
   const allow = c.config.linkAllowlist;
@@ -100,26 +113,32 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
       verification: line,
     }, async (a) => {
       if (prOpened) return reply({ error: 'this task has opened its one pull request' }, true);
+      if ([a.title, a.why, a.scope, a.verification, ...a.changes].some((x) => HIDDEN.test(x))) return reply({ error: 'Refused: the text holds invisible characters. Nothing was pushed.' }, true);
+      if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was pushed.' }, true);
       if (!CONVENTIONAL.test(a.title)) return reply({ error: 'the title must have the Conventional Commits form, for example "docs(quickstart): fix the typo in step 3"' }, true);
       await stageAll(ctx.env, ctx.paths);
       const [raw, numstat, patch] = await Promise.all([
         diffCached(ctx.env, ctx.paths, ['--raw', '-z', '--no-renames']),
         diffCached(ctx.env, ctx.paths, ['--numstat', '-z', '--no-renames']),
-        diffCached(ctx.env, ctx.paths, ['-U0', '--no-renames']),
+        diffCached(ctx.env, ctx.paths, ['--text', '-U0', '--no-renames']),
       ]);
       const g = gate({ raw, numstat, patch, maintainers: ctx.maintainers, linkAllowlist: ctx.config.linkAllowlist, limits: { maxLines: 2000, maxFiles: 50 } });
       if (!g.ok) {
         ctx.log('gate.refused', { task: ctx.task.id, why: g.refusal });
         return reply({ error: `Refused: ${g.refusal}. Nothing was pushed.` }, true);
       }
+      if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was pushed.' }, true);
       prOpened = true;
       const branch = branchName(ctx.task.id, ctx.task.text);
       const { owner, name, base } = ctx.task.repo;
       await commit(ctx.env, ctx.paths, { name: ctx.config.github.botName, email: ctx.config.github.botEmail }, `${a.title}\n\nWritten by Gofer for task ${ctx.task.id}.\n`);
       const usage = ctx.usage();
       const body = prBody({ task: ctx.task, config: ctx.config, gate: g, usage }, a);
+      if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was pushed.' }, true);
       const pr = await ctx.github.withToken(owner, name, { contents: 'write', pull_requests: 'write' }, async (token) => {
+        if (ctx.signal.aborted) throw new Error('the task was stopped before the push');
         await pushBranch(ctx.env, ctx.paths, `${ctx.gitBase}/${owner}/${name}.git`, branch, token);
+        ctx.onPushed(branch);
         const opened = await ctx.github.draftPull(token, owner, name, { title: a.title, head: branch, base, body });
         await ctx.github.label(token, owner, name, opened.number, 'agent').catch((e) => ctx.log('github.label_failed', { task: ctx.task.id, why: (e as Error).message }));
         return opened;
@@ -135,6 +154,15 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
     tools.push(buyTool(ctx, buy, ctx.waiter));
     names.push('mcp__gofer__ask_crow_to_buy');
   }
+  for (const t of tools) {
+    const run = t.handler;
+    t.handler = (args: unknown, extra: unknown) => {
+      const p = run(args, extra);
+      ctx.inflight.add(p);
+      void p.finally(() => ctx.inflight.delete(p)).catch(() => {});
+      return p;
+    };
+  }
   const server = createSdkMcpServer({ name: 'gofer', version: '0.1.0', tools, alwaysLoad: true, timeout: 120_000 });
   toolDefs.set(server, tools);
   return { server, names };
@@ -147,6 +175,7 @@ function buyTool(ctx: ToolContext, buy: BuyConfig, waiter: BuyWaiter) {
     reason: z.string().min(3).max(300),
   }, async (a) => {
     if (!ctx.config.members.includes(ctx.task.member)) return reply({ error: 'the task was not started by a listed member' }, true);
+    if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was asked.' }, true);
     const refusal = checkRequest(buy, a, ctx.state.purchases(ctx.task.id));
     if (refusal) return reply({ error: `Refused: ${refusal}. Nothing was asked.` }, true);
     const text = requestText(buy, a, ctx.task.id);

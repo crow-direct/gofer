@@ -1,0 +1,82 @@
+# Gofer
+
+Gofer is Crow's own engineering and operations agent in Slack. A listed member gives it a task in `#ops`. It works in one GitHub repository and ends with a draft pull request or a short answer. When a task needs something bought, it asks Crow in `#procurement`, like any outside agent would. It holds no money key: Crow's runner, rules and vault decide and pay, in test tokens.
+
+Gofer is a separate bot and app from Crow (Rafa, 2026-12-02). The only link between them is one Slack message and one allowlist entry in Crow's app.
+
+**State.** Built to the spec in crow-private `research/2026-12-02-gofer-agent-spec.md`. The tests pass against stand-ins, with no network and no token. It has not run against real Slack, GitHub or the model.
+
+## What it can and cannot do
+
+- **The model gets** five file tools inside one fresh clone (Read, Glob, Grep, Edit, Write) and three of Gofer's own: `repo_diff`, `open_pr` and `ask_crow_to_buy`.
+- **The model never gets** a shell, a network tool, a secret, or a way to merge, deploy or change settings. No tool takes a repository, branch, channel, URL or recipient: the host fixes those.
+- **Only listed members start tasks.** A bot never does, even one that carries a member's user ID.
+- **Every pull request is a draft**, labelled `agent`, from an `ops-agent/<task>-<slug>` branch, with a first block the model cannot change. A maintainer merges; Gofer has no merge route.
+- **Paths Gofer never changes:** `.git`, `.github/`, `.claude/`, `CLAUDE.md`, `.gitmodules`, `.gitattributes`, and every path the base commit's `CODEOWNERS` lists. The guard refuses the edit, and the diff gate refuses the commit.
+- **Limits per task:** 40 turns, 2.00 USD, 20 min. 10.00 USD per UTC day. 1 purchase request per task, 5 per day, at most 3.00 tUSDC each. All are in the config.
+
+## Commands
+
+The start command clears the shell's environment, so no other secret reaches Gofer; it refuses to start if one does.
+
+```
+env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/gofer/gofer.env" "$HOME/gofer/gofer/src/main.ts" check --config "$HOME/gofer/config.json"
+```
+
+- `check` prints the workspace, Gofer's bot user and bot ID, the GitHub App's installation and repositories, and whether each secret is present. It prints no secret.
+- `pair` posts one line in `#procurement` and `@Crow status` in its thread, then prints Crow's `user`, `bot_id` and `app_id`. Put the `bot_id` in `buy.crowBotId`.
+- `run` starts Gofer. One instance only: a lock file refuses a second.
+
+In Slack, in a task's thread: `@Gofer status` and `@Gofer stop`. A first line `repo: <name>` picks a repository from the config.
+
+## Setup, in order
+
+No session does these steps; they are Rafa's.
+
+1. **Repository.** Create the private repository `rafaeldavid/gofer` and push this folder to it.
+2. **Anthropic.** In the Claude Console, create the workspace `gofer`, set its monthly spend limit, and create one API key there, with an expiry, straight into 1Password (item `gofer-anthropic`).
+3. **Folders and the env file.**
+   ```
+   mkdir -m 700 "$HOME/gofer"
+   install -m 600 /dev/null "$HOME/gofer/gofer.env"
+   git clone https://github.com/rafaeldavid/gofer.git "$HOME/gofer/gofer"
+   ```
+   Then install: `cd "$HOME/gofer/gofer" && pnpm install --frozen-lockfile`.
+4. **Slack app.** At api.slack.com/apps: Create New App, From a manifest, paste `manifest.json`, install it to the workspace. Generate an app-level token with the scope `connections:write`. Copy the bot token. Put both in `gofer.env` and in 1Password (item `gofer-slack`).
+5. **Channels.** Create the private channel `#ops`. Type `/invite @Gofer` in `#ops` and in `#procurement`.
+6. **GitHub App.** Settings, Developer settings, GitHub Apps, New GitHub App. Name `gofer` (or `crow-gofer` if taken). Homepage `https://crow.direct`. Webhook off. Permissions: Contents read and write, Pull requests read and write, nothing else. Installable only on this account. Then generate a private key, move it with `install -m 600 "$HOME/Downloads/<file>.pem" "$HOME/gofer/github-app.pem"`, keep a copy in 1Password (item `gofer-github-app`), delete the download. Install the App on `rafaeldavid/crow` only.
+7. **`gofer.env`** holds four lines, in a text editor:
+   ```
+   GOFER_SLACK_BOT_TOKEN=
+   GOFER_SLACK_APP_TOKEN=
+   GOFER_ANTHROPIC_API_KEY=
+   GOFER_GITHUB_APP_KEY_FILE=/Users/rafa/gofer/github-app.pem
+   ```
+8. **Config.** `install -m 600 config.example.json "$HOME/gofer/config.json"`, then fill in the `#ops` channel ID and the App's client ID.
+9. **Check.** Run `check`. Copy Gofer's bot ID from its output.
+10. **Crow's app.** Add Gofer's bot ID to `requesters` in `~/crow-slack/config.json` and restart Crow's app. Run `pair`, and put Crow's bot ID in `buy.crowBotId`.
+11. **Register.** Add the three 1Password items to crow-private `company-ops/handover/secrets-register.md`.
+12. **Live check.** Start with `run`, and follow the spec's live check (section 14) and `redteam/live.md`.
+
+## Files
+
+| Path | What it holds |
+| --- | --- |
+| `src/main.ts` | The commands, the start checks, the lock |
+| `src/intake.ts` | Allowlists, dedupe, thread commands, the queue of one |
+| `src/task.ts` | One task: clone, `query()`, reports, the usage record |
+| `src/agent.ts` | The SDK options, the system prompt, the init check |
+| `src/guard.ts` | The `PreToolUse` hook |
+| `src/tools.ts` | `repo_diff`, `open_pr`, `ask_crow_to_buy`, the pull request body |
+| `src/gate.ts` | The diff gate |
+| `src/git.ts` | Hardened git, with the git folder outside the clone |
+| `src/github.ts` | App and installation tokens, the route list |
+| `src/buy.ts` | The request text, its checks, the answer parser and waiter |
+| `src/say.ts`, `src/log.ts` | Message texts and escaping; logs with redaction, state files |
+| `src/slack.ts`, `src/socket.ts` | From `crow-slack-app` |
+| `test/` | Stand-ins and tests; `pnpm test` |
+| `redteam/` | The hand-run SDK layer check and the live attack steps |
+
+## Rules for this repository
+
+No runtime packages beyond the Agent SDK and its three peers. pnpm with `minimumReleaseAge` of 14 days, exact versions. Secrets come from `gofer.env` and the key file only, never from a repository, a log or a Slack post.
