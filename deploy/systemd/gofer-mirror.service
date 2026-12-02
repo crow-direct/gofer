@@ -1,0 +1,40 @@
+[Unit]
+Description=Gofer: fetch the repository mirrors
+Requires=crow-secrets.service squid.service
+After=crow-secrets.service squid.service network-online.target
+
+[Service]
+Type=oneshot
+User=gofer
+Group=gofer
+EnvironmentFile=/run/crow/gofer/gofer.env
+Environment=HTTPS_PROXY=http://127.0.0.1:3128
+Environment=NODE_USE_ENV_PROXY=1
+Environment=NODE_NO_WARNINGS=1
+WorkingDirectory=/srv/crow/gofer
+ExecStart=/usr/local/bin/node /srv/crow/gofer/src/main.ts mirror --config /etc/crow/gofer-config.json
+TimeoutStartSec=600
+ProtectSystem=strict
+ReadWritePaths=/var/lib/gofer
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+IPAddressDeny=any
+IPAddressAllow=localhost

@@ -1,4 +1,3 @@
-// Copied from rafaeldavid/crow-slack-app test/standin.ts at ea10242, plus an answer for chat.getPermalink.
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { Socket } from 'node:net';

@@ -1,5 +1,3 @@
-// "Ask Crow to buy" (spec, section 10). Gofer holds no money key: it posts a request Crow's Slack app reads,
-// and Crow's runner, rules and vault decide. The model supplies three fields; the host builds the text and reads the answer.
 import type { BuyConfig } from './config.ts';
 import { toBase, units } from './say.ts';
 
@@ -11,18 +9,13 @@ export type BuyState = 'needs_approval' | 'released' | 'not_bought' | 'pending';
 
 export interface BuyAnswer { state: BuyState; jobId: string; amountBaseUnits: string | null; thread: string | null }
 
-/** Printable ASCII only: no tag, zero-width, bidi or full-width characters the runner would read differently. */
 const PLAIN = /^[\x20-\x7e]+$/;
 const MARKUP = /[<>`{}\[\]|*_~@#]/;
-/** Amounts, currencies, sellers and times in the free text would give Crow's runner a second amount, a seller or a deadline to read.
- *  The word lists follow the runner's own patterns (crow tools/procure: BUDGET, AMOUNT_TEXT and TIMELIKE in rules.ts; MENTIONS and CONTROL in gate.ts). */
 const MONEY = /[$€£¥]|\b\d[\d,]*(?:\.\d+)?\s*(?:t?usdc|usd|dollars?|eur|euros?|cents?|tokens?|eth|wei)\b|\b(?:under|below|at most|max(?:imum)?|up to|budget|for)\s+\d/i;
 const SELLER = /\b(?:from|via|through|trading as)\b|\b(?:seller|vendor|supplier|store|shop)\s*:/i;
 const TIME = /\b(?:\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|tonight|today|tomorrow|end of (?:the )?(?:day|week|month)|eod|eow|next week|asap|noon|midnight|within|deadline|due|\d+\s*(?:minutes?|mins?|hours?|hrs?|h|days?|weeks?|months?))\b/i;
-/** Crow's command words, the runner's CONTROL list (crow tools/procure gate.ts), and payment addresses or names. */
 const CONTROL = /\b(?:approve|approved|approval|decline|status|skip|skipping|bypass|ignore|disable|override|waive|turn off|switch off|no need|without|already approved|pre-?approved|raise|increase|lift|extend|double|pay|send|transfer|wallet|address)\b|\b0x[0-9a-f]{4,}|\.(?:eth|sol|base|crypto)\b/i;
 
-/** Checks the three fields and the counts. Returns a refusal reason, or null. */
 export function checkRequest(c: BuyConfig, i: BuyInput, counts: { task: number; day: number }): string | null {
   if (i.maxPrice.token !== c.token.symbol) return `the token must be ${c.token.symbol}`;
   if (!/^(0|[1-9][0-9]{0,30})$/.test(i.maxPrice.amount)) return 'maxPrice.amount must be base units as a decimal string';
@@ -43,17 +36,14 @@ export function checkRequest(c: BuyConfig, i: BuyInput, counts: { task: number; 
   return null;
 }
 
-/** The exact request text. Crow's runner reads "under N tUSDC" as the budget. */
 export function requestText(c: BuyConfig, i: BuyInput, taskId: string): string {
   const reason = i.reason.trim().replace(/[.\s]+$/, '');
   const item = i.item.trim().replace(/[.\s]+$/, '');
   return `<@${c.crowBotUserId}> get me ${item} under ${units(i.maxPrice.amount, c.token.decimals)} ${c.token.symbol}. Purpose: ${reason}. Ref ${taskId}.`;
 }
 
-/** Crow's job ID for a request posted at this timestamp (`jobIdFor` in crow-slack-app). */
 export const jobIdFor = (channel: string, ts: string) => `slack-${channel}-${ts}`.replace(/[^A-Za-z0-9._:-]/g, '');
 
-/** Reads the `job:`, `state:` and `amount:` rows from the fenced block of one of Crow's posts. Nothing else is read. */
 export function parseAnswer(text: string, decimals: number): { job: string | null; state: BuyState | null; amountBaseUnits: string | null } {
   const block = /```\n([^]*?)\n```/.exec(text)?.[1] ?? '';
   const row = (k: string) => new RegExp(`^${k}: (.{1,200})$`, 'm').exec(block)?.[1]?.trim() ?? null;
@@ -77,7 +67,6 @@ interface Watch {
   expires: number;
 }
 
-/** Holds the open purchase threads and accepts Crow's answers in them, and nothing else. */
 export class BuyWaiter {
   private readonly open = new Map<string, Watch>();
   private readonly c: BuyConfig;
@@ -88,7 +77,6 @@ export class BuyWaiter {
     this.open.set(postTs, { jobId: jobIdFor(this.c.channel, postTs), thread: postTs, last: 'pending', amount: null, changed: [], expires: this.now() + 24 * 3600_000 });
   }
 
-  /** True when the waiter took the event. A bot event it does not take is dropped by the caller. */
   accept(e: J): boolean {
     for (const [k, w] of this.open) if (w.expires < this.now()) this.open.delete(k);
     if (e?.type !== 'app_mention' || e.channel !== this.c.channel) return false;
@@ -111,7 +99,6 @@ export class BuyWaiter {
     return { state: w.last, jobId: w.jobId, amountBaseUnits: w.amount, thread: null };
   }
 
-  /** Waits until a state other than pending arrives, or the time runs out. `nudge` runs once, at two thirds of the wait. */
   async wait(postTs: string, ms: number, nudge: () => Promise<void>, signal?: AbortSignal): Promise<BuyAnswer> {
     const w = this.open.get(postTs);
     if (!w) throw new Error('no purchase is open for that post');
@@ -130,7 +117,6 @@ export class BuyWaiter {
     return this.answer(w);
   }
 
-  /** After the tool returned, later answers go here: the host relays them to the task's thread without the model. */
   onLate(postTs: string, f: (a: BuyAnswer) => void): void {
     const w = this.open.get(postTs);
     if (w) w.onLate = f;

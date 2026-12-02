@@ -64,6 +64,23 @@ No session does these steps; they are Rafa's.
 11. **Register.** Add the three 1Password items to Crow's secrets register.
 12. **Live check.** Start with `run`, and follow the spec's live check (section 14) and `redteam/live.md`.
 
+## On its own machine
+
+Gofer's always-on home is a small server of its own, apart from the procurement runner's (row N272). It uses the shared base in holdback `infra/host/` (the image, first boot, secrets loader, heartbeat and deploy pattern) and adds `deploy/`.
+
+- **What runs there:** `gofer.service` (Gofer), `gofer-mirror.timer` (fetches the mirrors every 10 min), `squid` (the egress proxy) and the base's `crow-secrets` and `crow-heartbeat`.
+- **Egress:** Gofer's unit may reach only the proxy on 127.0.0.1:3128. The proxy opens TLS tunnels to `api.anthropic.com`, `github.com`, `api.github.com` and `*.slack.com` only, on port 443, by name (`deploy/squid.conf`). Measured with Node 22.23.4: with `NODE_USE_ENV_PROXY=1`, both `fetch` and the built-in WebSocket go through the proxy.
+- **Sandbox:** Gofer's user owns only `/var/lib/gofer`. Its code under `/srv/crow/gofer` and its config at `/etc/crow/gofer-config.json` are root's, so Gofer cannot change its own limits.
+- **Secrets:** at start, from the 1Password vault `crow-gofer`, into memory under `/run/crow/gofer` (`deploy/secrets.manifest`, `deploy/gofer.refs`).
+- **CI:** the `install` workflow installs all of it on a fresh Ubuntu 24.04 runner, with a stand-in for 1Password, and checks it (`deploy/ci-test.sh`).
+
+**Rafa's steps, in order.** No session does these.
+
+1. **Droplet.** DigitalOcean, `s-1vcpu-2gb`, Ubuntu 24.04, region `fra1`, tag `crow-gofer` (never `party`). Paste holdback's `infra/host/cloud-init.yaml` as user data. Attach a cloud firewall that lets SSH in from your address only.
+2. **1Password.** Create the vault `crow-gofer` with four items: `gofer-slack-bot`, `gofer-slack-app` and `gofer-anthropic`, each with the secret in its `credential` field, and the document `gofer-github-app` holding the App's PEM key. Create a service account that reads `crow-gofer` only.
+3. **Token and alerts.** On the server: `sudo install -m 600 /dev/null /etc/crow/op-token && sudo nano /etc/crow/op-token`. For alerts, do the same for `/etc/crow/alerts.env` with `CROW_ALERTS_WEBHOOK=` and the `#alerts` webhook.
+4. **Deploy** from your clone of this repository: `deploy/deploy.sh --host <server address>`. It shows the commits and waits for you to type yes.
+
 ## Files
 
 | Path | What it holds |
@@ -82,6 +99,7 @@ No session does these steps; they are Rafa's.
 | `src/slack.ts`, `src/socket.ts` | From `crow-slack-app` |
 | `test/` | Stand-ins and tests; `pnpm test` |
 | `redteam/` | The hand-run SDK layer check and the live attack steps |
+| `deploy/` | The machine: install and deploy scripts, units, the proxy's allowlist, the secrets manifest, the heartbeat config, the CI install test |
 
 ## Rules for this repository
 

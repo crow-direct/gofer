@@ -1,4 +1,3 @@
-// From rafaeldavid/crow-slack-app src/slack.ts at ea10242, cut to the calls Gofer makes, plus chat.getPermalink.
 type J = any;
 
 export interface SlackOptions {

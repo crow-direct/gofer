@@ -1,5 +1,3 @@
-// Gofer: Crow's ops agent in Slack. Commands: run, check, pair.
-// Start: env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/gofer/gofer.env" src/main.ts run --config "$HOME/gofer/config.json"
 import { mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +16,6 @@ export const OWN_ENV = ['GOFER_SLACK_BOT_TOKEN', 'GOFER_SLACK_APP_TOKEN', 'GOFER
 
 export interface Secrets { botToken: string; appToken: string; anthropicKey: string; keyFile: string }
 
-/** The start checks of the spec, section 12. Names only ever appear in a message, never a value. */
 export function startChecks(env: NodeJS.ProcessEnv): Secrets {
   const problems: string[] = [];
   const get = (k: string) => env[k] ?? '';
@@ -48,8 +45,35 @@ function setup(configPath: string) {
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true, mode: 0o700 });
   const slack = new SlackApi({ botToken: secrets.botToken, appToken: secrets.appToken });
   const github = new GitHub({ clientId: config.github.clientId, readKey: () => readFileSync(secrets.keyFile, 'utf8') });
-  const git: GitEnv = { home: dirs.home, askpass: writeAskpass(dirs.state), protocol: 'https' };
-  return { config, secrets, dirs, slack, github, git };
+  const proxy = proxyOf(process.env);
+  const git: GitEnv = { home: dirs.home, askpass: writeAskpass(dirs.state), protocol: 'https', proxy };
+  return { config, secrets, dirs, slack, github, git, proxy };
+}
+
+export function proxyOf(env: NodeJS.ProcessEnv): string | undefined {
+  const p = env.HTTPS_PROXY ?? env.https_proxy;
+  if (!p) return undefined;
+  if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{2,5}\/?$/.test(p)) throw new Error('HTTPS_PROXY must be a local address such as http://127.0.0.1:3128');
+  return p;
+}
+
+async function mirror(configPath: string): Promise<void> {
+  const { config, dirs, github, git } = setup(configPath);
+  const { syncMirror } = await import('./git.ts');
+  let failed = 0;
+  for (const [key, r] of Object.entries(config.repos)) {
+    const url = `https://github.com/${r.owner}/${r.name}.git`;
+    const dir = join(dirs.mirrors, r.owner, `${r.name}.git`);
+    try {
+      if (r.public) await syncMirror(git, url, r.base, dir);
+      else await github.withToken(r.owner, r.name, { contents: 'read' }, (t) => syncMirror(git, url, r.base, dir, t));
+      console.log(`mirror: ${key} fetched`);
+    } catch (e) {
+      failed++;
+      console.error(`mirror: ${key} failed: ${(e as Error).message}`);
+    }
+  }
+  if (failed) process.exit(1);
 }
 
 async function check(configPath: string): Promise<void> {
@@ -69,7 +93,6 @@ async function check(configPath: string): Promise<void> {
   console.log(`Secrets: the four GOFER_ values are present (values not shown). Buy tool: ${config.buy ? `on, channel ${config.buy.channel}` : 'off'}.`);
 }
 
-/** Posts one plain line in #procurement and "@Crow status" in its thread, then prints who answered. */
 async function pair(configPath: string): Promise<void> {
   const { config, slack } = setup(configPath);
   if (!config.buy) throw new Error('the config has no buy section');
@@ -95,7 +118,7 @@ async function pair(configPath: string): Promise<void> {
 }
 
 async function run(configPath: string): Promise<void> {
-  const { config, secrets, dirs, slack, github, git } = setup(configPath);
+  const { config, secrets, dirs, slack, github, git, proxy } = setup(configPath);
   const release = takeLock(dirs.state);
   process.on('exit', release);
   const log = makeLogger(join(dirs.state, 'gofer.log'));
@@ -103,7 +126,7 @@ async function run(configPath: string): Promise<void> {
   if (me.teamId !== config.teamId) throw new Error(`the Slack token belongs to workspace ${me.teamId}, not ${config.teamId}`);
   const state = new State(dirs.state);
   const waiter = config.buy ? new BuyWaiter(config.buy) : null;
-  const deps = { config, slack, github, state, waiter, log, query, git, gitBase: 'https://github.com', dirs, anthropicKey: secrets.anthropicKey };
+  const deps = { config, slack, github, state, waiter, log, query, git, gitBase: 'https://github.com', dirs, anthropicKey: secrets.anthropicKey, proxy };
   const intake = new Intake(config, slack, state, me.userId, (t, abort, p) => runTask(deps, t, abort, p), waiter, log);
   await intake.noticeRestart();
   const stop = new AbortController();
@@ -116,8 +139,8 @@ async function run(configPath: string): Promise<void> {
 const isMain = import.meta.url === `file://${process.argv[1]}`;
 if (isMain) {
   const a = args(process.argv.slice(2));
-  const go = a.command === 'run' ? run : a.command === 'check' ? check : a.command === 'pair' ? pair : null;
-  if (!go) { console.error('Usage: node src/main.ts run|check|pair --config <path>'); process.exit(2); }
+  const go = a.command === 'run' ? run : a.command === 'check' ? check : a.command === 'pair' ? pair : a.command === 'mirror' ? mirror : null;
+  if (!go) { console.error('Usage: node src/main.ts run|check|pair|mirror --config <path>'); process.exit(2); }
   go(a.config).catch((e: Error) => { console.error(e.message); process.exit(1); });
 }
 

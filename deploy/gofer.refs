@@ -1,0 +1,4 @@
+GOFER_SLACK_BOT_TOKEN=op://crow-gofer/gofer-slack-bot/credential
+GOFER_SLACK_APP_TOKEN=op://crow-gofer/gofer-slack-app/credential
+GOFER_ANTHROPIC_API_KEY=op://crow-gofer/gofer-anthropic/credential
+GOFER_GITHUB_APP_KEY_FILE=/run/crow/gofer/github-app.pem

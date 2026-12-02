@@ -1,18 +1,14 @@
-// Hardened git (spec, section 6, workspace). The git folder sits outside the clone; every call names it by flag,
-// loads no system or global config, runs no hook, uses no credential helper and never prompts.
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 export interface GitPaths { gitDir: string; workTree: string }
 
 export interface GitEnv {
-  /** An empty folder used as HOME for git. */
   home: string;
-  /** The ask-pass helper, written once by writeAskpass. */
   askpass: string;
-  /** 'https' in production; tests use a file remote. */
   protocol: 'https' | 'file';
+  proxy?: string;
 }
 
 export class GitError extends Error {}
@@ -20,7 +16,6 @@ export class GitError extends Error {}
 export function writeAskpass(dir: string): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, 'askpass.sh');
-  // The token reaches git through this helper and one process's environment only: never a URL, an argument or a config file.
   writeFileSync(path, '#!/bin/sh\ncase "$1" in\n  Username*) printf \'%s\\n\' x-access-token ;;\n  *) printf \'%s\\n\' "$GOFER_GIT_TOKEN" ;;\nesac\n', { mode: 0o700 });
   chmodSync(path, 0o700);
   return path;
@@ -49,6 +44,7 @@ export function gitEnv(env: GitEnv, token?: string): NodeJS.ProcessEnv {
     GIT_PROTOCOL_FROM_USER: '0',
     LC_ALL: 'C',
   };
+  if (env.proxy) { e.HTTPS_PROXY = env.proxy; e.https_proxy = env.proxy; }
   if (token) e.GOFER_GIT_TOKEN = token;
   return e;
 }
@@ -66,7 +62,6 @@ export function git(env: GitEnv, args: string[], o: { paths?: GitPaths; token?: 
   });
 }
 
-/** A shallow clone of one branch, with the git folder beside the work tree instead of inside it. */
 export async function clone(env: GitEnv, url: string, branch: string, dir: string, token?: string): Promise<GitPaths> {
   const paths = { gitDir: join(dir, 'git'), workTree: join(dir, 'repo') };
   if (existsSync(paths.workTree)) throw new GitError(`the folder ${paths.workTree} exists already`);
@@ -75,9 +70,26 @@ export async function clone(env: GitEnv, url: string, branch: string, dir: strin
   return paths;
 }
 
-/** A bare mirror of one repository, kept warm across tasks. It lives outside every work tree the model can write. */
 export async function syncMirror(env: GitEnv, url: string, branch: string, mirror: string, token?: string): Promise<void> {
   if (!/^[A-Za-z0-9._/-]{1,100}$/.test(branch) || branch.startsWith('-')) throw new GitError('the base branch name is not plain');
+  await withLock(`${mirror}.lock`, () => syncMirrorUnlocked(env, url, branch, mirror, token));
+}
+
+export async function withLock<T>(lock: string, fn: () => Promise<T>): Promise<T> {
+  mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
+  const end = Date.now() + 120_000;
+  for (;;) {
+    try { mkdirSync(lock, { mode: 0o700 }); break; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      try { if (Date.now() - statSync(lock).mtimeMs > 600_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
+      if (Date.now() > end) throw new GitError(`the mirror is busy: ${lock} is held`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  try { return await fn(); } finally { rmSync(lock, { recursive: true, force: true }); }
+}
+
+async function syncMirrorUnlocked(env: GitEnv, url: string, branch: string, mirror: string, token?: string): Promise<void> {
   if (!existsSync(join(mirror, 'HEAD'))) {
     mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
     await git(env, ['clone', '--bare', '--no-tags', '--single-branch', '--branch', branch, '--config', 'core.symlinks=false', '--config', 'core.hooksPath=/dev/null', url, mirror], { token });
@@ -86,8 +98,6 @@ export async function syncMirror(env: GitEnv, url: string, branch: string, mirro
   await git(env, ['--git-dir', mirror, 'worktree', 'prune'], {});
 }
 
-/** A fresh, detached work tree of the base branch for one task. The git folder for it stays inside the mirror; its path
- *  is read from the new work tree's .git file at once, before any model runs, and every later call names it by flag. */
 export async function addWorktree(env: GitEnv, mirror: string, branch: string, dir: string): Promise<GitPaths> {
   const workTree = join(dir, 'repo');
   if (existsSync(workTree)) throw new GitError(`the folder ${workTree} exists already`);
@@ -99,14 +109,12 @@ export async function addWorktree(env: GitEnv, mirror: string, branch: string, d
   return { gitDir, workTree };
 }
 
-/** Removes a task's work tree and its record in the mirror. */
 export async function removeWorktree(env: GitEnv, mirror: string, p: GitPaths): Promise<void> {
   await git(env, ['--git-dir', mirror, 'worktree', 'remove', '--force', p.workTree], {}).catch(() => {});
   rmSync(dirname(p.workTree), { recursive: true, force: true });
   await git(env, ['--git-dir', mirror, 'worktree', 'prune'], {}).catch(() => {});
 }
 
-/** Stages everything in the work tree. */
 export const stageAll = (env: GitEnv, p: GitPaths) => git(env, ['add', '--all', '--', '.'], { paths: p });
 
 export const diffCached = (env: GitEnv, p: GitPaths, extra: string[] = []) => git(env, ['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', ...extra], { paths: p });
@@ -120,14 +128,11 @@ export async function commit(env: GitEnv, p: GitPaths, who: { name: string; emai
   return (await git(env, ['rev-parse', 'HEAD'], { paths: p })).trim();
 }
 
-/** Pushes HEAD to one new branch. Never a force push; the ref is built by the host. */
 export async function pushBranch(env: GitEnv, p: GitPaths, url: string, branch: string, token: string): Promise<void> {
   if (!/^ops-agent\/[a-z0-9-]{1,80}$/.test(branch)) throw new GitError('the branch name is not one Gofer builds');
   await git(env, ['push', '--no-verify', '--porcelain', url, `HEAD:refs/heads/${branch}`], { paths: p, token });
 }
 
-/** Removes tracked files from the work tree before the model starts, and tells git to ignore their absence,
- *  so no tool can read them and no commit deletes them. Returns the paths hidden. */
 export async function hideTracked(env: GitEnv, p: GitPaths, match: (name: string) => boolean): Promise<string[]> {
   const files = (await git(env, ['ls-files', '-z'], { paths: p })).split('\0').filter((f) => f && match(f.split('/').pop() ?? ''));
   if (!files.length) return [];

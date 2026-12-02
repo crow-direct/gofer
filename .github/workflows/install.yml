@@ -1,0 +1,28 @@
+name: install
+
+on:
+  pull_request:
+    paths: ['deploy/**', 'src/**', 'package.json', 'pnpm-lock.yaml', '.github/workflows/install.yml']
+  push:
+    branches: [main]
+    paths: ['deploy/**', 'src/**', 'package.json', 'pnpm-lock.yaml', '.github/workflows/install.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install and check
+        run: |
+          holdback="$(sed -n 's/^HOLDBACK_COMMIT=//p' deploy/deploy.sh)"
+          sudo bash deploy/ci-test.sh "$holdback"

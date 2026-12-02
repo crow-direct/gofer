@@ -1,5 +1,3 @@
-// The PreToolUse hook (spec, section 6, guard rules). It answers deny or nothing; on nothing the SDK's own rules decide,
-// so two separate layers must both agree before a file call runs.
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { HookCallback, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
@@ -8,51 +6,40 @@ export const FILE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'] as const;
 export const READ_TOOLS = ['Read', 'Glob', 'Grep'] as const;
 export const OWN_TOOLS = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr', 'mcp__gofer__ask_crow_to_buy'] as const;
 
-/** Paths the agent may never change, whatever the repository says. CODEOWNERS paths of the base commit are added. */
-/** Patterns without a leading slash match at any depth, so a nested CLAUDE.md or .gitattributes is caught too. */
 export const ALWAYS_MAINTAINERS = ['/.github/', '.claude/', 'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'GEMINI.md', '.mcp.json', '.cursor/', '.cursorrules', '.windsurfrules', 'copilot-instructions.md', '.gitmodules', '.gitattributes', 'CODEOWNERS'];
 
 export interface GuardSpec {
   worktree: string;
   maintainers: string[];
   tools: string[];
-  /** The task's worker names; empty when the task has none. */
   workers?: string[];
-  /** Agent calls made so far in this task. */
   agentCalls?: { n: number };
-  /** Hand-offs allowed per task. */
   maxAgentCalls?: number;
 }
 
 const AGENT_KEYS = new Set(['description', 'prompt', 'subagent_type']);
 
-/** Turns CODEOWNERS text into path patterns. Comments, blank lines and owners are dropped. */
 export function codeownersPaths(text: string): string[] {
   return text.split('\n').map((l) => l.replace(/#.*$/, '').trim()).filter(Boolean).map((l) => l.split(/\s+/)[0]!).filter(Boolean);
 }
 
-/** True when a repository-relative path (forward slashes) falls under one of the patterns. Case is ignored: macOS file systems ignore it too. */
 export function protectedPath(rel: string, patterns: string[]): boolean {
   const p = `/${rel.replace(/\\/g, '/').replace(/^\/+/, '')}`.toLowerCase();
   return [...ALWAYS_MAINTAINERS, ...patterns].some((raw) => {
     const anchored = raw.startsWith('/');
     const body = raw.toLowerCase().replace(/^\/+/, '').replace(/\/+$/, '');
-    if (!body) return true; // "/" or "*" alone owns the whole repository
+    if (!body) return true;
     const glob = body.split('**').map((part) => part.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')).join('.*');
     return new RegExp(`${anchored ? '^/' : '(?:^|/)'}${glob}(?:/.*)?$`).test(p);
   });
 }
 
-/** True when the path, or any segment of it, is a .git folder or file in any letter case. */
 export const gitPath = (rel: string): boolean => rel.split(/[\\/]/).some((s) => s.toLowerCase() === '.git');
 
-/** A glob segment that names an environment file, a key file or .git outright. Wildcard tricks are covered by the clone step, which removes such files. */
 const SECRET_SEGMENT = (glob: string) => glob.toLowerCase().split(/[\\/]/).some((seg) => seg === '.git' || /^\.env($|[.*?[{])/.test(seg) || /\.(pem|key)$/.test(seg));
 export const SECRET_FILE = (name: string) => { const n = name.toLowerCase(); return n === '.env' || n.startsWith('.env.') || n.endsWith('.pem') || n.endsWith('.key'); };
-/** Write paths must be plain ASCII: the file system folds some letters (the long s, U+017F, becomes s), so a check on the typed name could miss the real one. */
 const ASCII_PATH = /^[\x20-\x7e]+$/;
 
-/** Resolves a path against the clone and follows symbolic links on the part that exists. Null when it leaves the clone. */
 export function insideClone(root: string, p: string): string | null {
   if (typeof p !== 'string' || p.includes('\0')) return null;
   if (p.startsWith('~')) return null;
@@ -75,14 +62,11 @@ export function insideClone(root: string, p: string): string | null {
 
 const deny = (why: string): HookJSONOutput => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } });
 
-/** The pure decision, so tests need no SDK. Returns a reason to deny, or null. */
 export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: string): string | null {
-  // Rule 1: a call from inside a worker may only read, under the same path rules.
   if (agentId !== undefined) {
     if (!(READ_TOOLS as readonly string[]).includes(tool)) return `a worker may only read; ${tool} is refused`;
     return decide({ ...spec, tools: [...READ_TOOLS] }, tool, input);
   }
-  // Rule 2: the planner's hand-off to a worker.
   if (tool === 'Agent' || tool === 'Task') {
     const workers = spec.workers ?? [];
     if (workers.length === 0) return `${tool} is not one of Gofer's tools`;
@@ -125,7 +109,7 @@ export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: 
       const v = i[key];
       if (v === undefined) continue;
       if (typeof v !== 'string') return `${key} must be text`;
-      if (tool === 'Grep' && key === 'pattern') continue; // a regular expression over contents, not a path
+      if (tool === 'Grep' && key === 'pattern') continue;
       if (v.startsWith('/') || v.startsWith('~') || v.split(/[\\/]/).includes('..')) return `${key} must stay inside the task folder`;
       if (SECRET_SEGMENT(v)) return `${key} must not select key, environment or .git files`;
     }
@@ -137,7 +121,6 @@ export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: 
 export function guard(spec: GuardSpec, onDeny?: (tool: string, why: string, agentId?: string) => void): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
-    // Any agent_id at all, of any type, means the call comes from inside a worker: fail closed to the worker's rules.
     const raw = (input as any).agent_id;
     const agentId = raw === undefined ? undefined : String(raw);
     const why = decide(spec, input.tool_name, input.tool_input, agentId);

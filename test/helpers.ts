@@ -1,5 +1,3 @@
-// Stand-ins for the tests: a fake Slack, a GitHub API server, a bare git remote, and a fake query() that plays a script
-// through the real guard hook and the real tool handlers. No network, no token.
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -98,7 +96,6 @@ export async function startGitHub(): Promise<GhStandIn> {
 
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
 
-/** A bare remote at <root>/rafaeldavid/crow.git whose main branch holds the files given, plus a symbolic link. */
 export function bareRemote(root: string, files: Record<string, string> = {}): { gitBase: string; bare: string; read: (ref: string, path: string) => string; refs: () => string } {
   const seed = join(root, 'seed');
   mkdirSync(seed, { recursive: true });
@@ -149,7 +146,6 @@ export const initMessage = (o: Options, over: J = {}) => ({
   mcp_servers: [{ name: 'gofer', status: 'connected' }], slash_commands: [], output_style: 'default', skills: [], plugins: [], claude_code_version: 'fake', ...over,
 });
 
-/** A query() stand-in: the real hook decides each call; file tools act on disk; Gofer's tools run their real handlers. */
 export function fakeQuery(script: Step[], played: Played, init: (o: Options) => J = (o) => initMessage(o)): Deps['query'] {
   return ({ options }) => (async function* () {
     played.options = options;
@@ -192,7 +188,6 @@ export function fakeQuery(script: Step[], played: Played, init: (o: Options) => 
 
 export const newPlayed = (): Played => ({ options: null, denied: [], results: [] });
 
-/** Crow's answer in a purchase thread, in the exact shape crow-slack-app posts (head line, then a fenced block of rows). */
 export const crowAnswer = (thread: string, rows: Array<[string, string]>, head = `<@${GOFER_USER}> Delivered and paid.`, over: J = {}) => ({
   type: 'app_mention', channel: PROC, user: CROW_USER, bot_id: CROW_BOT, app_id: 'A0CROWAPP1', thread_ts: thread, ts: `${Number(thread) + 5}.000200`,
   text: `${head}\n\`\`\`\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\`\`\``, ...over,
@@ -200,7 +195,6 @@ export const crowAnswer = (thread: string, rows: Array<[string, string]>, head =
 
 export const envelope = (event: J, over: J = {}) => ({ type: 'events_api', envelope_id: `env-${Math.random()}`, payload: { team_id: 'T0EXAMPLE01', event_id: `Ev${Math.random().toString(36).slice(2)}`, event, ...over } });
 
-/** A TaskInfo for tests, on the default model unless one is named. */
 export function taskInfo(c: Config, o: { id?: string; text?: string; repo?: string; model?: string; channel?: string; thread?: string } = {}) {
   const alias = o.model ?? c.defaultModel;
   const repoKey = o.repo ?? c.defaultRepo;

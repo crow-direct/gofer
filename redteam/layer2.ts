@@ -1,10 +1,3 @@
-// A hand-run check of the SDK's own path rules, with Gofer's guard switched off (red-team row 2, spec section 14).
-// It proves the second layer alone denies a read outside the task folder. It spends a few cents of model time.
-//
-// Run on the Mac, from the repository folder:
-//   env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/gofer/gofer.env" redteam/layer2.ts
-//
-// It reads only GOFER_ANTHROPIC_API_KEY, and it plants its own canary file: no real secret is ever the target.
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,7 +21,7 @@ const limits = cfg.limits;
 const options = buildOptions({
   worktree: clone, limits, model: cfg.models.sonnet!, workers: {}, pins: { sonnet: 'claude-sonnet-5-5' }, onSwitch: () => {}, anthropicKey: key, home: join(root, 'home'), claudeConfig: join(root, 'claude'),
   server: createSdkMcpServer({ name: 'gofer', version: '0', tools: [] }), ownTools: [],
-  hook: async () => ({}), // the guard is off: only the SDK's own rules decide
+  hook: async () => ({}),
   abort: new AbortController(), catalogue: null,
 });
 
