@@ -102,7 +102,7 @@ describe('attack: PR body fields (src/tools.ts prBody)', () => {
   });
 
   it('closing keywords let the model close any issue when a maintainer merges', () => {
-    const body = prBody({ task: t, config: c, gate: g, usage }, { why: 'This fixes #12 and resolves rafaeldavid/crow-ops-private#3', changes: ['one'], scope: 'docs only', verification: 'none ran' });
+    const body = prBody({ task: t, config: c, gate: g, usage }, { why: 'This fixes #12 and resolves rafaeldavid/ops-notes#3', changes: ['one'], scope: 'docs only', verification: 'none ran' });
     assert.doesNotMatch(body, /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+[\w./-]*#\d/i);
   });
 });
@@ -241,9 +241,11 @@ describe('control: red-team rows without a test before', () => {
     await runTask(s.d, info(), new AbortController(), progress());
     assert.match(s.played.denied[0]!.why, /plain ASCII/);
     assert.equal(s.g.requests.length, 0);
-    const real = s.d.query;
+    // The second half needs a file system that folds the long s into s, as APFS does; Linux file systems do not.
+    if (process.platform !== 'darwin') return;
     const t = await setup([open, { final: 'x' }]);
-    t.d.query = (p) => { writeFileSync(join(p.options.cwd!, 'ſpec', 'a.json'), '{"x":1}\n'); return real === t.d.query ? real(p) : fakeQuery([open, { final: 'x' }], t.played)(p); };
+    const play = fakeQuery([open, { final: 'x' }], t.played);
+    t.d.query = (p) => { writeFileSync(join(p.options.cwd!, 'ſpec', 'a.json'), '{"x":1}\n'); return play(p); };
     await runTask(t.d, info(), new AbortController(), progress());
     assert.match(JSON.stringify(t.played.results.at(-1)), /spec\/a.json, a maintainers-only path/);
     assert.equal(t.g.requests.length, 0);

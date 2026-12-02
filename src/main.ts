@@ -44,7 +44,7 @@ function setup(configPath: string) {
   const secrets = startChecks(process.env);
   assertPrivateFile(secrets.keyFile, 'the GitHub App key');
   const root = join(homedir(), 'gofer');
-  const dirs = { root, state: join(root, 'state'), work: join(root, 'work'), home: join(root, 'home'), claudeConfig: join(root, 'claude-config') };
+  const dirs = { root, state: join(root, 'state'), work: join(root, 'work'), home: join(root, 'home'), claudeConfig: join(root, 'claude-config'), mirrors: join(root, 'mirrors') };
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true, mode: 0o700 });
   const slack = new SlackApi({ botToken: secrets.botToken, appToken: secrets.appToken });
   const github = new GitHub({ clientId: config.github.clientId, readKey: () => readFileSync(secrets.keyFile, 'utf8') });

@@ -1,0 +1,8 @@
+# Known findings the dependency scan (.github/workflows/dependency-scan.yml) lets through. Each entry names the
+# advisory, an end date and the reason, and is reviewed in its pull request. Remove it once a fix is installed.
+# Same entry and date as rafaeldavid/crow's osv-scanner.toml.
+
+[[IgnoredVulns]]
+id = "GHSA-ghv9-86vm-4v8m"
+ignoreUntil = 2026-12-13
+reason = "2026-12-02: cross-spawn 7.0.6, through @modelcontextprotocol/sdk. The fixed version 7.1.0 is under the 14-day install rule until 2026-12-12 18:48 UTC; bump on 2026-12-13. The advisory is command injection on Windows through batch files. Gofer runs on macOS and Linux, and starts no stdio MCP server, so it never calls cross-spawn (inferred from src/agent.ts: one in-process SDK server, strictMcpConfig)."
