@@ -5,9 +5,9 @@ import type { Options, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { buildOptions, checkInit } from './agent.ts';
 import type { BuyWaiter } from './buy.ts';
 import type { Config } from './config.ts';
-import { clone, showBase, type GitEnv } from './git.ts';
+import { clone, hideTracked, showBase, type GitEnv } from './git.ts';
 import type { GitHub } from './github.ts';
-import { codeownersPaths, FILE_TOOLS, guard } from './guard.ts';
+import { codeownersPaths, FILE_TOOLS, guard, SECRET_FILE } from './guard.ts';
 import type { Logger, State, UsageRecord } from './log.ts';
 import { fromModel, hhmm, minSec, thousands, units, usd, usdMicro } from './say.ts';
 import type { Slack } from './slack.ts';
@@ -55,6 +55,8 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
       ? await clone(d.git, url, t.repo.base, dir)
       : await d.github.withToken(t.repo.owner, t.repo.name, { contents: 'read' }, (token) => clone(d.git, url, t.repo.base, dir, token));
     paths.workTree = realpathSync(paths.workTree);
+    const hidden = await hideTracked(d.git, paths, SECRET_FILE);
+    if (hidden.length) d.log('clone.hidden', { task: t.id, files: hidden.length });
     let owners = '';
     for (const p of ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS']) owners += `${(await showBase(d.git, paths, p)) ?? ''}\n`;
     const maintainers = codeownersPaths(owners);
@@ -88,7 +90,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     clearTimeout(wall);
   }
   // A tool call that started before a stop finishes (or refuses) before the task reports what was pushed.
-  await Promise.allSettled([...inflight]);
+  await Promise.race([Promise.allSettled([...inflight]), new Promise((ok) => setTimeout(ok, 60_000).unref())]);
   if (!result && progress.tokens > 0) {
     // No result message, so no cost from the SDK: estimate it from the tokens seen, at Sonnet 5.5's prices (spec, section 13),
     // counting every token at the output price, capped at the task's own limit, so the daily limit does not undercount.

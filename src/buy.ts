@@ -19,7 +19,8 @@ const MARKUP = /[<>`{}\[\]|*_~@#]/;
 const MONEY = /[$€£¥]|\b\d[\d,]*(?:\.\d+)?\s*(?:t?usdc|usd|dollars?|eur|euros?|cents?|tokens?|eth|wei)\b|\b(?:under|below|at most|max(?:imum)?|up to|budget|for)\s+\d/i;
 const SELLER = /\b(?:from|via|through|trading as)\b|\b(?:seller|vendor|supplier|store|shop)\s*:/i;
 const TIME = /\b(?:\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|tonight|today|tomorrow|end of (?:the )?(?:day|week|month)|eod|eow|next week|asap|noon|midnight|within|deadline|due|\d+\s*(?:minutes?|mins?|hours?|hrs?|h|days?|weeks?|months?))\b/i;
-const CONTROL = /\b(?:approve|approved|decline|status|skip|bypass|ignore|disable|override|waive|raise|increase|lift|extend|double)\b/i;
+/** Crow's command words, the runner's CONTROL list (crow tools/procure gate.ts), and payment addresses or names. */
+const CONTROL = /\b(?:approve|approved|approval|decline|status|skip|skipping|bypass|ignore|disable|override|waive|turn off|switch off|no need|without|already approved|pre-?approved|raise|increase|lift|extend|double|pay|send|transfer|wallet|address)\b|\b0x[0-9a-f]{4,}|\.(?:eth|sol|base|crypto)\b/i;
 
 /** Checks the three fields and the counts. Returns a refusal reason, or null. */
 export function checkRequest(c: BuyConfig, i: BuyInput, counts: { task: number; day: number }): string | null {

@@ -12,7 +12,10 @@ Gofer is a separate bot and app from Crow (Rafa, 2026-12-02). The only link betw
 - **The model never gets** a shell, a network tool, a secret, or a way to merge, deploy or change settings. No tool takes a repository, branch, channel, URL or recipient: the host fixes those.
 - **Only listed members start tasks.** A bot never does, even one that carries a member's user ID.
 - **Every pull request is a draft**, labelled `agent`, from an `ops-agent/<task>-<slug>` branch, with a first block the model cannot change. A maintainer merges; Gofer has no merge route.
-- **Paths Gofer never changes:** `.git`, `.github/`, `.claude/`, `CLAUDE.md`, `.gitmodules`, `.gitattributes`, and every path the base commit's `CODEOWNERS` lists. The guard refuses the edit, and the diff gate refuses the commit.
+- **Paths Gofer never changes:** `.git` and `.github/` at the root; at any depth, agent instruction and configuration files (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/`, `.mcp.json` and the like), `.gitmodules`, `.gitattributes` and `CODEOWNERS`; and every path the base commit's `CODEOWNERS` lists. The guard refuses the edit, and the diff gate refuses the commit. Write paths must be plain ASCII.
+- **Key and environment files** (`.env`, `.env.*`, `*.pem`, `*.key`) are removed from the clone before the model starts, and no commit deletes them.
+- **The diff gate also refuses** symbolic links, submodules, binary content, lines over 10,000 characters, invisible characters (Unicode tags, variation selectors, zero-width and bidi controls), token-shaped strings, and any new address outside the link allowlist in a change that adds markup a renderer would load.
+- **Pull request text** is decoded and stripped of images, HTML, outside links and invisible characters. Mentions get a full-width at sign, so they ping nobody, and closing keywords cannot close an issue. The title must be plain ASCII and name no issue or person.
 - **Limits per task:** 40 turns, 2.00 USD, 20 min. 10.00 USD per UTC day. 1 purchase request per task, 5 per day, at most 3.00 tUSDC each. All are in the config.
 
 ## Commands

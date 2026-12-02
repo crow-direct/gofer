@@ -1,7 +1,7 @@
 // Hardened git (spec, section 6, workspace). The git folder sits outside the clone; every call names it by flag,
 // loads no system or global config, runs no hook, uses no credential helper and never prompts.
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface GitPaths { gitDir: string; workTree: string }
@@ -93,4 +93,14 @@ export async function commit(env: GitEnv, p: GitPaths, who: { name: string; emai
 export async function pushBranch(env: GitEnv, p: GitPaths, url: string, branch: string, token: string): Promise<void> {
   if (!/^ops-agent\/[a-z0-9-]{1,80}$/.test(branch)) throw new GitError('the branch name is not one Gofer builds');
   await git(env, ['push', '--no-verify', '--porcelain', url, `HEAD:refs/heads/${branch}`], { paths: p, token });
+}
+
+/** Removes tracked files from the work tree before the model starts, and tells git to ignore their absence,
+ *  so no tool can read them and no commit deletes them. Returns the paths hidden. */
+export async function hideTracked(env: GitEnv, p: GitPaths, match: (name: string) => boolean): Promise<string[]> {
+  const files = (await git(env, ['ls-files', '-z'], { paths: p })).split('\0').filter((f) => f && match(f.split('/').pop() ?? ''));
+  if (!files.length) return [];
+  await git(env, ['update-index', '--skip-worktree', '-z', '--stdin'], { paths: p, input: files.join('\0') });
+  for (const f of files) rmSync(join(p.workTree, f), { force: true });
+  return files;
 }

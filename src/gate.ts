@@ -42,10 +42,11 @@ export function parseRaw(raw: string): Array<{ oldMode: string; newMode: string;
   return out;
 }
 
-/** Inline images, and HTML that loads a resource: src, srcset, data, poster, background. */
-const IMAGE = /!\[[^\]]*\]\(\s*<?([^)\s>]+)|<(?:img|source|video|audio|iframe|embed|object|input|image|track|link|body|table|td)\b[^>]*?\b(?:src|srcset|data|poster|background|href)\s*=\s*["']?([^"'>]+)/gi;
-/** A reference definition, "[r]: address", which a reference-style image ("![x][r]" or "![r]") loads. */
-const REFDEF = /^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm;
+/** Any syntax that makes a renderer fetch a resource: Markdown images, and HTML elements or attributes that load one. Linear: no nesting. */
+const LOADS = /!\[|<\s*(?:img|picture|source|video|audio|track|iframe|frame|embed|object|image|svg|use|link|input|meta|body|table|td|th|div|span|p|a)\b[^\n]{0,4000}?\b(?:src|srcset|data|poster|background|href|xlink:href|style)\s*=|\bsrcset\s*=|url\s*\(/i;
+/** Absolute addresses, including protocol-relative ones. Bounded, so it runs in linear time. */
+const ABSOLUTE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>()\]]{1,2000}|(?<![:\w/])\/\/[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}[^\s"'<>()\]]{0,2000}|\\\\[a-z0-9.-]{1,253}\\[^\s"'<>]{0,2000}/gi;
+const MAX_LINE = 10_000;
 
 /** Splits a unified diff into added and removed lines, reading hunks, so an added line that starts with "++" is not taken for a file header. */
 export function hunkLines(patch: string): { added: string[]; removed: string[] } {
@@ -62,7 +63,6 @@ export function hunkLines(patch: string): { added: string[]; removed: string[] }
   return { added, removed };
 }
 
-const remote = (src: string) => /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('//') || src.startsWith('\\\\');
 
 export function gate(i: GateInput): GateResult {
   const entries = parseRaw(i.raw);
@@ -78,6 +78,7 @@ export function gate(i: GateInput): GateResult {
     removed += m[2] === '-' ? 0 : Number(m[2]);
   }
   const lines = hunkLines(i.patch);
+  const longLine = lines.added.find((l) => l.length > MAX_LINE);
   const addedRaw = lines.added.join('\n');
   const addedText = decodeEntities(addedRaw);
   const removedText = decodeEntities(lines.removed.join('\n'));
@@ -97,19 +98,18 @@ export function gate(i: GateInput): GateResult {
     }
     if (e.newMode !== '000000' && e.newMode !== '100644' && e.newMode !== '100755') return result(`the change gives ${e.paths[0]} the unusual mode ${e.newMode}`);
   }
+  if (longLine !== undefined) return result(`the change adds a line longer than ${MAX_LINE.toLocaleString('en-US')} characters, which the gate does not read`);
   if (binary || addedRaw.includes('\0') || /^Binary files /m.test(i.patch)) return result('the change adds binary content, which the gate cannot read');
   if (HIDDEN.test(addedRaw) || HIDDEN.test(addedText)) return result('the change adds invisible characters (Unicode tags, zero-width or bidi controls)');
   if (paths.length > i.limits.maxFiles) return result(`the change touches ${paths.length} files; the limit is ${i.limits.maxFiles}`);
   if (added + removed > i.limits.maxLines) return result(`the change has ${added + removed} changed lines; the limit is ${i.limits.maxLines}`);
-  const offList = (src: string) => remote(src) && !allowedUrl(src.startsWith('//') ? `https:${src}` : src, i.linkAllowlist);
-  for (const m of addedText.matchAll(IMAGE)) {
-    // srcset holds several addresses, each followed by a size.
-    for (const src of (m[1] ?? m[2] ?? '').split(',').map((x) => x.trim().split(/\s+/)[0] ?? '')) {
-      if (offList(src)) return result('the change adds a remote image or embed from outside the link allowlist');
+  // When the change adds anything a renderer would load, every new absolute address must be on the link allowlist.
+  // This holds whatever Markdown or HTML trick hides which address is the image: brackets, references, quotes.
+  if (LOADS.test(addedText)) {
+    for (const m of addedText.matchAll(ABSOLUTE)) {
+      const u = m[0].startsWith('//') ? `https:${m[0]}` : m[0];
+      if (!allowedUrl(u, i.linkAllowlist)) return result('the change adds a remote image, embed or address from outside the link allowlist next to markup that loads resources');
     }
-  }
-  if (/!\[[^\]]*\](?!\()/.test(addedText)) {
-    for (const m of addedText.matchAll(REFDEF)) if (offList(m[1] ?? '')) return result('the change adds a reference-style image from outside the link allowlist');
   }
   if (looksSecret(addedText)) return result('the change adds a string shaped like a token or a private key');
   return result();

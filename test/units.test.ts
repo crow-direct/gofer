@@ -139,7 +139,7 @@ describe('pull request text', () => {
     assert.match(body, /Task: T-612/);
     assert.match(body, /New link hosts in the diff: example.org/);
     assert.doesNotMatch(body, /evil\.example|<img/);
-    assert.match(body, /`@rafaeldavid`/, 'a mention in model text sits in a code span, so it does not ping');
+    assert.match(body, /\uFF20rafaeldavid/, 'a mention in model text gets a full-width at sign, so it does not ping');
     assert.match(body, /0\.42 USD/);
   });
   it('wraps the member text so a closing tag cannot end the block', () => {

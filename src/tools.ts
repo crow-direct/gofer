@@ -57,8 +57,10 @@ export const safeLine = (t: string, allow: string[]) => {
   let x = stripHidden(decodeEntities(t)).replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').replace(/`/g, "'");
   x = x.replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?/g, '[image removed]').replace(/^\s{0,3}\[[^\]]+\]:\s*\S+/g, '[reference removed]').replace(/<\/?[a-z!][^>]*>?/gi, '');
   x = scrubLinks(x, allow);
-  x = x.replace(/(^|[^\w`])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9._-]+)?)/g, '$1`$2`');
-  x = x.replace(/(\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+)([\w./-]*#\d+)/gi, '$1`$2`');
+  // Closing keywords followed by an issue or pull request reference go in a code span, so a merge closes nothing.
+  x = x.replace(/\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b(?=\s*:?\s+(?:[\w./-]*#\d|https?:\/\/\S*\/(?:issues|pull)\/\d))/gi, '`$1`');
+  // A full-width at sign looks the same to a reader and pings nobody.
+  x = x.replace(/@/g, '＠');
   return x;
 };
 
@@ -114,6 +116,7 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
     }, async (a) => {
       if (prOpened) return reply({ error: 'this task has opened its one pull request' }, true);
       if ([a.title, a.why, a.scope, a.verification, ...a.changes].some((x) => HIDDEN.test(x))) return reply({ error: 'Refused: the text holds invisible characters. Nothing was pushed.' }, true);
+      if (/#\d|\/(?:issues|pull)\/\d|@/.test(a.title) || !/^[\x20-\x7e]+$/.test(a.title)) return reply({ error: 'Refused: the title must be plain ASCII and name no issue, pull request or person. Nothing was pushed.' }, true);
       if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was pushed.' }, true);
       if (!CONVENTIONAL.test(a.title)) return reply({ error: 'the title must have the Conventional Commits form, for example "docs(quickstart): fix the typo in step 3"' }, true);
       await stageAll(ctx.env, ctx.paths);
@@ -139,6 +142,7 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
         if (ctx.signal.aborted) throw new Error('the task was stopped before the push');
         await pushBranch(ctx.env, ctx.paths, `${ctx.gitBase}/${owner}/${name}.git`, branch, token);
         ctx.onPushed(branch);
+        if (ctx.signal.aborted) throw new Error('the task was stopped after the push; no pull request was opened');
         const opened = await ctx.github.draftPull(token, owner, name, { title: a.title, head: branch, base, body });
         await ctx.github.label(token, owner, name, opened.number, 'agent').catch((e) => ctx.log('github.label_failed', { task: ctx.task.id, why: (e as Error).message }));
         return opened;

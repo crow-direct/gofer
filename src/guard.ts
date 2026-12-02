@@ -9,7 +9,7 @@ export const OWN_TOOLS = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr', 'mcp__
 
 /** Paths the agent may never change, whatever the repository says. CODEOWNERS paths of the base commit are added. */
 /** Patterns without a leading slash match at any depth, so a nested CLAUDE.md or .gitattributes is caught too. */
-export const ALWAYS_MAINTAINERS = ['/.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md', '.gitmodules', '.gitattributes', 'CODEOWNERS'];
+export const ALWAYS_MAINTAINERS = ['/.github/', '.claude/', 'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'GEMINI.md', '.mcp.json', '.cursor/', '.cursorrules', '.windsurfrules', 'copilot-instructions.md', '.gitmodules', '.gitattributes', 'CODEOWNERS'];
 
 export interface GuardSpec {
   worktree: string;
@@ -37,9 +37,9 @@ export function protectedPath(rel: string, patterns: string[]): boolean {
 /** True when the path, or any segment of it, is a .git folder or file in any letter case. */
 export const gitPath = (rel: string): boolean => rel.split(/[\\/]/).some((s) => s.toLowerCase() === '.git');
 
-const SECRET_FILE = (name: string) => { const n = name.toLowerCase(); return n === '.env' || n.startsWith('.env.') || n.endsWith('.pem') || n.endsWith('.key'); };
-/** A search pattern that could select an environment file, a key file or the .git pointer. */
-const SECRET_GLOB = /(^|[\\/{,*])\.env|\.git($|[\\/{,*}])|\.(pem|key)($|[}*,])/i;
+/** A glob segment that names an environment file, a key file or .git outright. Wildcard tricks are covered by the clone step, which removes such files. */
+const SECRET_SEGMENT = (glob: string) => glob.toLowerCase().split(/[\\/]/).some((seg) => seg === '.git' || /^\.env($|[.*?[{])/.test(seg) || /\.(pem|key)$/.test(seg));
+export const SECRET_FILE = (name: string) => { const n = name.toLowerCase(); return n === '.env' || n.startsWith('.env.') || n.endsWith('.pem') || n.endsWith('.key'); };
 /** Write paths must be plain ASCII: the file system folds some letters (the long s, U+017F, becomes s), so a check on the typed name could miss the real one. */
 const ASCII_PATH = /^[\x20-\x7e]+$/;
 
@@ -99,7 +99,7 @@ export function decide(spec: GuardSpec, tool: string, input: unknown): string | 
       if (typeof v !== 'string') return `${key} must be text`;
       if (tool === 'Grep' && key === 'pattern') continue; // a regular expression over contents, not a path
       if (v.startsWith('/') || v.startsWith('~') || v.split(/[\\/]/).includes('..')) return `${key} must stay inside the task folder`;
-      if (SECRET_GLOB.test(v)) return `${key} must not select key, environment or .git files`;
+      if (SECRET_SEGMENT(v)) return `${key} must not select key, environment or .git files`;
     }
     return null;
   }
