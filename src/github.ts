@@ -5,8 +5,13 @@ type J = any;
 export class GitHubError extends Error {
   readonly status: number;
   readonly what: string;
-  constructor(status: number, what: string) { super(`GitHub answered ${status} on ${what}`); this.status = status; this.what = what; }
+  readonly detail: string;
+  constructor(status: number, what: string, detail = '') { super(`GitHub answered ${status} on ${what}`); this.status = status; this.what = what; this.detail = detail; }
 }
+
+export const NO_DRAFTS_NOTE = '> Opened as a regular pull request, because this repository\'s GitHub plan has no draft pull requests. It is not ready until a maintainer says so; a maintainer reviews and merges, the agent never does.';
+
+const detailOf = (j: any): string => [j?.message, ...(Array.isArray(j?.errors) ? j.errors.map((e: any) => e?.message ?? e?.code) : [])].filter((x) => typeof x === 'string').join('; ').slice(0, 300);
 
 const ROUTES: Array<[string, RegExp]> = [
   ['POST', /^\/app\/installations\/\d+\/access_tokens$/],
@@ -59,7 +64,7 @@ export class GitHub {
     });
     if (res.status === 204) return null;
     const json = (await res.json().catch(() => null)) as J;
-    if (!res.ok) throw new GitHubError(res.status, `${method} ${path.replace(/\d{3,}/g, '{id}')}`);
+    if (!res.ok) throw new GitHubError(res.status, `${method} ${path.replace(/\d{3,}/g, '{id}')}`, detailOf(json));
     return json;
   }
 
@@ -92,11 +97,19 @@ export class GitHub {
 
   async revoke(token: string): Promise<void> { await this.call('DELETE', '/installation/token', token); }
 
-  async draftPull(token: string, owner: string, repo: string, p: { title: string; head: string; base: string; body: string }): Promise<{ number: number; url: string }> {
-    const j = await this.call('POST', `/repos/${owner}/${repo}/pulls`, token, { ...p, draft: true, maintainer_can_modify: true });
+  async draftPull(token: string, owner: string, repo: string, p: { title: string; head: string; base: string; body: string }): Promise<{ number: number; url: string; draft: boolean }> {
+    let j: any;
+    let draft = true;
+    try {
+      j = await this.call('POST', `/repos/${owner}/${repo}/pulls`, token, { ...p, draft: true, maintainer_can_modify: true });
+    } catch (e) {
+      if (!(e instanceof GitHubError) || e.status !== 422 || !/draft/i.test(e.detail)) throw e;
+      draft = false;
+      j = await this.call('POST', `/repos/${owner}/${repo}/pulls`, token, { ...p, body: `${NO_DRAFTS_NOTE}\n${p.body}`, draft: false, maintainer_can_modify: true });
+    }
     const url = String(j?.html_url ?? '');
     if (!url.startsWith(this.o.web ?? 'https://github.com/')) throw new Error('GitHub returned an unexpected pull request address');
-    return { number: Number(j.number), url };
+    return { number: Number(j.number), url, draft };
   }
 
   async label(token: string, owner: string, repo: string, n: number, label: string): Promise<void> {
