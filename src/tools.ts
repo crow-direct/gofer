@@ -28,7 +28,7 @@ export interface ToolContext {
   inflight: Set<Promise<unknown>>;
   onPushed: (branch: string) => void;
   onPrFailed: (why: string) => void;
-  onPr: (pr: { number: number; url: string; gate: GateResult }) => void;
+  onPr: (pr: { number: number; url: string; draft: boolean; gate: GateResult }) => void;
   onBuy: (asked: { text: string; link: string | null; amount: string }, answer: BuyAnswer) => void;
   onLateBuy: (answer: BuyAnswer) => void;
 }
@@ -129,7 +129,7 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
       const usage = ctx.usage();
       const body = prBody({ task: ctx.task, config: ctx.config, gate: g, usage }, a);
       if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was pushed.' }, true);
-      let pr: { number: number; url: string };
+      let pr: { number: number; url: string; draft: boolean };
       try {
         pr = await ctx.github.withToken(owner, name, { contents: 'write', pull_requests: 'write' }, async (token) => {
         if (ctx.signal.aborted) throw new Error('the task was stopped before the push');
@@ -148,7 +148,7 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
       }
       ctx.log('pr.opened', { task: ctx.task.id, number: pr.number, branch });
       ctx.onPr({ ...pr, gate: g });
-      return reply({ opened: true, number: pr.number, url: pr.url, files: g.paths.length, added: g.added, removed: g.removed });
+      return reply({ opened: true, draft: pr.draft, number: pr.number, url: pr.url, files: g.paths.length, added: g.added, removed: g.removed });
     }),
   ];
   const names = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr'];

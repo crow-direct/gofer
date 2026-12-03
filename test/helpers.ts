@@ -64,7 +64,7 @@ export class FakeSlack implements Slack {
   texts(channel?: string) { return this.posts.filter((p) => !channel || p.channel === channel).map((p) => p.text); }
 }
 
-export interface GhStandIn { base: string; requests: Array<{ method: string; path: string; body: J; auth: string }>; tokens: string[]; failPush?: boolean; close(): Promise<void>; status: Record<string, number> }
+export interface GhStandIn { base: string; requests: Array<{ method: string; path: string; body: J; auth: string }>; tokens: string[]; failPush?: boolean; noDrafts?: boolean; close(): Promise<void>; status: Record<string, number> }
 
 export async function startGitHub(): Promise<GhStandIn> {
   const requests: GhStandIn['requests'] = [];
@@ -85,13 +85,15 @@ export async function startGitHub(): Promise<GhStandIn> {
       if (req.method === 'POST' && /^\/app\/installations\/42\/access_tokens$/.test(path)) { const t = `ghs_standin${String(++n).padStart(30, '0')}`; tokens.push(t); return send(201, { token: t, expires_at: '2026-12-02T23:00:00Z' }); }
       if (req.method === 'DELETE' && path === '/installation/token') { res.writeHead(204); res.end(); return; }
       if (req.method === 'GET' && path === '/installation/repositories') return send(200, { repositories: [{ full_name: 'rafaeldavid/crow' }] });
+      if (req.method === 'POST' && /\/pulls$/.test(path) && body?.draft === true && stand.noDrafts) return send(422, { message: 'Validation Failed', errors: [{ resource: 'PullRequest', code: 'custom', message: 'Draft pull requests are not supported in this repository.' }] });
       if (req.method === 'POST' && /\/pulls$/.test(path)) return send(201, { number: 913, html_url: 'https://github.com/rafaeldavid/crow/pull/913' });
       if (req.method === 'POST' && /\/labels$/.test(path)) return send(200, [{ name: 'agent' }]);
       send(404, { message: 'Not Found' });
     });
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  return { base: `http://127.0.0.1:${(server.address() as J).port}`, requests, tokens, status, close: () => new Promise<void>((ok) => server.close(() => ok())) };
+  const stand: GhStandIn = { base: `http://127.0.0.1:${(server.address() as J).port}`, requests, tokens, status, close: () => new Promise<void>((ok) => server.close(() => ok())) };
+  return stand;
 }
 
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString();

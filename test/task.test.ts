@@ -75,6 +75,27 @@ describe('a task end to end', () => {
     assert.match(JSON.stringify(s.played.results.find((r) => r.tool === 'mcp__gofer__open_pr')?.out), /a retry is a new task/);
   });
 
+  it("opens a regular PR, saying why, where the repository's plan has no draft PRs (private repositories on GitHub Free)", async () => {
+    const s = await setup([fix, open, { final: 'opened' }]);
+    s.g.noDrafts = true;
+    const rec = await runTask(s.d, info(), new AbortController(), progress());
+    assert.equal(rec.outcome, 'pr');
+    const pulls = s.g.requests.filter((r) => r.path.endsWith('/pulls'));
+    assert.deepEqual(pulls.map((r) => r.body.draft), [true, false]);
+    assert.match(pulls[1]!.body.body, /^> Opened as a regular pull request, because this repository's GitHub plan has no draft pull requests\./);
+    assert.match(pulls[1]!.body.body, /> Written by Gofer/);
+    assert.match(s.slack.texts(OPS).at(-1)!, /^Done\. PR 913 is open \(a regular PR: this repository has no draft PRs; it waits for a maintainer\): /);
+    assert.equal(s.g.requests.filter((r) => r.method === 'DELETE').length, 1, 'one token, revoked once');
+  });
+
+  it('does not fall back on a 422 about anything else', async () => {
+    const s = await setup([fix, open, { final: 'x' }]);
+    s.g.status['POST /repos/rafaeldavid/crow/pulls'] = 422;
+    const rec = await runTask(s.d, info(), new AbortController(), progress());
+    assert.equal(rec.outcome, 'failed');
+    assert.equal(s.g.requests.filter((r) => r.path.endsWith('/pulls')).length, 1);
+  });
+
   it('opens one pull request per task', async () => {
     const s = await setup([fix, open, open, { final: 'x' }]);
     await runTask(s.d, info(), new AbortController(), progress());

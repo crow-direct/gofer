@@ -52,7 +52,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
   const c = d.config;
   const post = (text: string) => d.slack.post({ channel: t.channel, thread_ts: t.thread, text }).catch((e) => d.log('slack.post_failed', { task: t.id, why: (e as Error).message }));
   const start = now();
-  let pr: { number: number; url: string; files: number; added: number; removed: number } | null = null;
+  let pr: { number: number; url: string; draft: boolean; files: number; added: number; removed: number } | null = null;
   let outcome = 'failed';
   let pushed: string | null = null;
   let prFailed: string | null = null;
@@ -83,7 +83,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
       usage: () => ({ turns: progress.turns, costMicroUsd: progress.costMicroUsd, tokens: progress.tokens }),
       onPushed: (b) => { pushed = b; },
       onPrFailed: (why) => { prFailed = why; },
-      onPr: (p) => { pr = { number: p.number, url: p.url, files: p.gate.paths.length, added: p.gate.added, removed: p.gate.removed }; },
+      onPr: (p) => { pr = { number: p.number, url: p.url, draft: p.draft, files: p.gate.paths.length, added: p.gate.added, removed: p.gate.removed }; },
       onBuy: (asked, a) => void post(`Asked Crow to buy ${fromModel(asked.text.replace(/^<@[A-Z0-9]+> get me /, '').replace(/ Ref ops-\d+\.$/, ''), c.linkAllowlist, 300)} Thread: ${asked.link ?? `<#${c.buy!.channel}>`}. ${buyLine(a.state, a.amountBaseUnits, c)}`),
       onLateBuy: (a) => void post(buyLine(a.state, a.amountBaseUnits, c)),
     });
@@ -159,7 +159,7 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     outcome = pr ? 'pr' : 'answer';
     const summary = fromModel(result.result, c.linkAllowlist, 1200);
     const p = pr as any;
-    const head = p ? `Done. Draft PR ${p.number} is open: ${p.url}. ${p.files} file${p.files === 1 ? '' : 's'} changed, ${p.added} lines added, ${p.removed} removed. CI runs next; a maintainer merges.` : 'Done. No change was pushed.';
+    const head = p ? `Done. ${p.draft ? 'Draft PR' : 'PR'} ${p.number} is open${p.draft ? '' : ' (a regular PR: this repository has no draft PRs; it waits for a maintainer)'}: ${p.url}. ${p.files} file${p.files === 1 ? '' : 's'} changed, ${p.added} lines added, ${p.removed} removed. CI runs next; a maintainer merges.` : 'Done. No change was pushed.';
     await post(`${head}\n${summary}\n${costLine(result, elapsed, t.modelAlias)}${strangers.length ? `\nNote: the run also used ${strangers.map((x) => fromModel(x, [], 60)).join(', ')}, outside this task's models.` : ''}`);
   } else {
     outcome = 'failed';
