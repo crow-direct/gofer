@@ -2,3 +2,8 @@
 id = "GHSA-ghv9-86vm-4v8m"
 ignoreUntil = 2026-12-13
 reason = "2026-12-02: cross-spawn 7.0.6, through @modelcontextprotocol/sdk. The fixed version 7.1.0 is under the 14-day install rule until 2026-12-12 18:48 UTC; bump on 2026-12-13. The advisory is command injection on Windows through batch files. Gofer runs on macOS and Linux, and starts no stdio MCP server, so it never calls cross-spawn (inferred from src/agent.ts: one in-process SDK server, strictMcpConfig)."
+
+[[IgnoredVulns]]
+id = "GHSA-m6qr-m48x-3xhh"
+ignoreUntil = 2026-12-13
+reason = "2026-12-04: cross-spawn 7.0.6, through @modelcontextprotocol/sdk; argument injection on Windows when it runs a command through cmd.exe (CVE-2026-137198, published 2026-12-04). The fixed version 7.1.0 is under the 14-day install rule until 2026-12-12 18:48 UTC; bump on 2026-12-13 with GHSA-ghv9-86vm-4v8m. Gofer runs on macOS and Linux, and starts no stdio MCP server, so it never calls cross-spawn (inferred from src/agent.ts: one in-process SDK server, strictMcpConfig)."
