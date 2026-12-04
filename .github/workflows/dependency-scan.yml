@@ -7,7 +7,6 @@ on:
       - package.json
       - pnpm-workspace.yaml
       - osv-scanner.toml
-      - scripts/osv-diff.mjs
       - .github/workflows/dependency-scan.yml
   schedule:
     - cron: '17 6 * * *'
@@ -41,19 +40,17 @@ jobs:
         if: github.event_name != 'pull_request'
         working-directory: head
         run: '"$RUNNER_TEMP/osv-scanner" scan source --recursive ./'
-      - name: Scan the base commit and the head commit
-        if: github.event_name == 'pull_request'
-        run: |
-          for side in base head; do
-            set +e
-            (cd "$side" && "$RUNNER_TEMP/osv-scanner" scan source --recursive --format json ./ > "$RUNNER_TEMP/$side.json")
-            code=$?
-            set -e
-            case "$code" in
-              0|1|128) ;;
-              *) echo "OSV-Scanner exited with code $code on the $side commit."; exit "$code" ;;
-            esac
-          done
       - name: Fail on advisories the pull request adds
         if: github.event_name == 'pull_request'
-        run: node head/scripts/osv-diff.mjs "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json" "$GITHUB_WORKSPACE/base" "$GITHUB_WORKSPACE/head"
+        shell: bash
+        run: |
+          for side in base head; do
+            code=0
+            (cd "$side" && "$RUNNER_TEMP/osv-scanner" scan source --recursive --format json ./ > "$RUNNER_TEMP/$side.json") || code=$?
+            case "$code" in 0|1|128) ;; *) echo "OSV-Scanner exited with code $code on the $side commit."; exit "$code" ;; esac
+            jq -r '.results[]?.packages[]? | .package as $p | .groups[]?.ids[] | "\(.) \($p.ecosystem) \($p.name)"' "$RUNNER_TEMP/$side.json" | sort -u > "$RUNNER_TEMP/$side.txt"
+            echo "Advisories on the $side commit:"; cat "$RUNNER_TEMP/$side.txt"
+          done
+          comm -13 "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/head.txt" > "$RUNNER_TEMP/added.txt"
+          echo "Advisories this pull request adds:"; cat "$RUNNER_TEMP/added.txt"
+          test ! -s "$RUNNER_TEMP/added.txt"
