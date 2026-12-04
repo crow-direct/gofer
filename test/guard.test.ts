@@ -41,6 +41,24 @@ describe('guard', () => {
     assert.match(String(d('Read', { file_path: 'docs/\0a' })), /outside/);
   });
 
+  it('judges a path through a link where the file system lands: a dangling link and a .. after a link', () => {
+    mkdirSync(join(root, 'out', 'deep'), { recursive: true });
+    symlinkSync(join(root, 'out', 'deep'), join(clone, 'deep-link'));
+    symlinkSync(join(root, 'out', 'nothing-yet.txt'), join(clone, 'dangling-out'));
+    symlinkSync('missing-target.md', join(clone, 'dangling-in'));
+    symlinkSync('.github/workflows/ci.yml', join(clone, 'dangling-protected'));
+    assert.match(String(d('Write', { file_path: 'dangling-out', content: 'x' })), /outside/);
+    assert.match(String(d('Write', { file_path: 'dangling-protected', content: 'x' })), /outside/);
+    assert.match(String(d('Write', { file_path: 'dangling-in', content: 'x' })), /outside/);
+    assert.match(String(d('Write', { file_path: 'deep-link/../x.txt', content: 'x' })), /outside/);
+    assert.match(String(d('Read', { file_path: 'deep-link/../../outside.txt' })), /outside/);
+    assert.match(String(d('Write', { file_path: `${clone}/deep-link/../x.txt`, content: 'x' })), /outside/);
+    assert.match(String(d('Write', { file_path: 'not-there/../etc-link/x', content: 'x' })), /outside/, 'a .. out of a missing folder still meets the link after it');
+    assert.match(String(d('Read', { file_path: 'not-there/deeper/../../etc-link/hosts' })), /outside/);
+    assert.equal(d('Write', { file_path: 'docs/../docs/c.md', content: 'x' }), null, 'a .. that never passes a link stays where the text says');
+    assert.equal(d('Write', { file_path: 'docs/new/../c.md', content: 'x' }), null, 'a .. after a folder that does not exist yet stays inside');
+  });
+
   it('denies writes into .git in any letter case, and reads of it', () => {
     for (const p of ['.git', '.git/hooks/pre-push', '.GIT/config', 'sub/.Git/config']) assert.match(String(d('Write', { file_path: p, content: 'x' })), /\.git/);
     assert.match(String(d('Read', { file_path: '.git' })), /\.git/);
