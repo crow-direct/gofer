@@ -10,6 +10,7 @@ Gofer is a separate bot and app from Crow (Rafa, 2026-12-02). The only link betw
 
 - **Each task gets** a fresh git worktree of the base branch, made from a warm mirror of the repository that Gofer fetches before every task (`~/gofer/mirrors/`). The mirror sits outside anything the model can write. Measured on `crow`: 0.8 s per task, against 2.4 s and 56 MB for a fresh shallow clone.
 - **The model gets** five file tools inside that worktree (Read, Glob, Grep, Edit, Write) and three of Gofer's own: `repo_diff`, `open_pr` and `ask_crow_to_buy`.
+- **Repositories:** `crow` and `crow-ops-private` only, owned by `rafaeldavid` or, after the move into the organization, `crow-direct` (T-705). The config parser refuses any other repository, Gofer's own included, so `deploy.sh` and the installer refuse such a config before it reaches the server. Installation and pull request addresses match under either owner, since GitHub answers with the new full name after the transfer. `check` names any other repository the App's installation reaches.
 - **The model never gets** a shell, a network tool, a secret, or a way to merge, deploy or change settings. No tool takes a repository, branch, channel, URL or recipient: the host fixes those.
 - **Only listed members start tasks.** A bot never does, even one that carries a member's user ID.
 - **Every pull request is a draft**, labelled `agent`, from an `ops-agent/<task>-<slug>` branch, with a first block the model cannot change. A maintainer merges; Gofer has no merge route.
@@ -50,7 +51,7 @@ No session does these steps; they are Rafa's.
    Then install: `cd "$HOME/gofer/gofer" && pnpm install --frozen-lockfile`.
 4. **Slack app.** At api.slack.com/apps: Create New App, From a manifest, paste `manifest.json`, install it to the workspace. Generate an app-level token with the scope `connections:write`. Copy the bot token. Put both in `gofer.env` and in 1Password (item `gofer-slack`).
 5. **Channels.** Create the private channel `#ops`. Type `/invite @Gofer` in `#ops` and in `#procurement`.
-6. **GitHub App.** Settings, Developer settings, GitHub Apps, New GitHub App. Name `gofer` (or `crow-gofer` if taken). Homepage `https://crow.direct`. Webhook off. Permissions: Contents read and write, Pull requests read and write, nothing else. Installable only on this account. Then generate a private key, move it with `install -m 600 "$HOME/Downloads/<file>.pem" "$HOME/gofer/github-app.pem"`, keep a copy in 1Password (item `gofer-github-app`), delete the download. Install the App on `rafaeldavid/crow` only.
+6. **GitHub App.** Settings, Developer settings, GitHub Apps, New GitHub App. Name `gofer` (or `crow-gofer` if taken). Homepage `https://crow.direct`. Webhook off. Permissions: Contents read and write, Pull requests read and write, nothing else. Installable only on this account. Then generate a private key, move it with `install -m 600 "$HOME/Downloads/<file>.pem" "$HOME/gofer/github-app.pem"`, keep a copy in 1Password (item `gofer-github-app`), delete the download. Install the App on `crow` and `crow-ops-private` only, never on `gofer`: GitHub then enforces what the config parser already refuses.
 7. **`gofer.env`** holds four lines, in a text editor:
    ```
    GOFER_SLACK_BOT_TOKEN=
@@ -72,7 +73,7 @@ Gofer's always-on home is a small server of its own, apart from the procurement 
 - **Egress:** Gofer's unit may reach only the proxy on 127.0.0.1:3128. The proxy opens TLS tunnels to `api.anthropic.com`, `github.com`, `api.github.com` and `*.slack.com` only, on port 443, by name (`deploy/squid.conf`). Measured with Node 22.23.4: with `NODE_USE_ENV_PROXY=1`, both `fetch` and the built-in WebSocket go through the proxy.
 - **Sandbox:** Gofer's user owns only `/var/lib/gofer`. Its code under `/srv/crow/gofer` and its config at `/etc/crow/gofer-config.json` are root's, so Gofer cannot change its own limits.
 - **Secrets:** at start, from the 1Password vault `crow-gofer`, into memory under `/run/crow/gofer` (`deploy/secrets.manifest`, `deploy/gofer.refs`).
-- **CI:** the `install` workflow installs all of it on a fresh Ubuntu 24.04 runner, with a stand-in for 1Password, and checks it (`deploy/ci-test.sh`).
+- **CI:** the `install` workflow installs all of it on a fresh Ubuntu 24.04 runner, with a stand-in for 1Password, and checks it (`deploy/ci-test.sh`), including that the installer refuses a config naming Gofer's own repository.
 
 **Rafa's steps, in order.** No session does these.
 

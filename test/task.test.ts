@@ -55,6 +55,34 @@ describe('a task end to end', () => {
     assert.equal(rec.inputTokens, 1000);
   });
 
+  it('after the move to crow-direct, mints from the organization\'s installation and reports the address GitHub answers with', async () => {
+    const s = await setup([fix, open, { final: 'Fixed the typo; draft PR open.' }]);
+    s.g.installs = ['crow-direct'];
+    s.g.prOwner = 'crow-direct';
+    const rec = await runTask(s.d, info(), new AbortController(), progress());
+    assert.equal(rec.outcome, 'pr', JSON.stringify(s.logs));
+    assert.deepEqual(s.g.requests.filter((r) => r.path.endsWith('/access_tokens')).map((r) => r.path), ['/app/installations/42/access_tokens']);
+    assert.match(s.slack.texts(OPS).at(-1)!, /^Done\. Draft PR 913 is open: https:\/\/github\.com\/crow-direct\/crow\/pull\/913\./);
+  });
+
+  it('prefers the installation under the configured owner while both exist', async () => {
+    const s = await setup([fix, open, { final: 'x' }]);
+    s.g.installs = ['crow-direct', 'rafaeldavid'];
+    const rec = await runTask(s.d, info(), new AbortController(), progress());
+    assert.equal(rec.outcome, 'pr', JSON.stringify(s.logs));
+    assert.deepEqual(s.g.requests.filter((r) => r.path.endsWith('/access_tokens')).map((r) => r.path), ['/app/installations/43/access_tokens']);
+  });
+
+  for (const prOwner of ['someone', 'crow-directx']) {
+    it(`says Failed when GitHub answers with a pull request under ${prOwner}`, async () => {
+      const s = await setup([fix, open, { final: 'x' }]);
+      s.g.prOwner = prOwner;
+      const rec = await runTask(s.d, info(), new AbortController(), progress());
+      assert.equal(rec.outcome, 'failed');
+      assert.doesNotMatch(s.slack.texts(OPS).join('\n'), new RegExp(`github\\.com/${prOwner}/`));
+    });
+  }
+
   it('leaves no token in any file of the task folder and passes none to git by argument', async () => {
     const s = await setup([fix, open, { error: 'error_max_turns' }]);
     await runTask(s.d, info(), new AbortController(), progress());

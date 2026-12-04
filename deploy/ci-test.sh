@@ -24,6 +24,14 @@ grep -q 'installed, not started' /tmp/install1.log || fail "install started with
 [ ! -s /tmp/verify.log ] || fail "systemd-analyze verify reported problems"
 ok "install without a token stops; user, files and units are in place"
 
+node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); c.repos.crow.name = "gofer"; process.stdout.write(JSON.stringify(c));' "$ROOT/config.example.json" > "$IN/config.json"
+before="$(sha256sum /etc/crow/gofer-config.json)"
+if bash "$HERE/install.sh" --holdback "$holdback" > /tmp/install-self.log 2>&1; then fail "install accepted a config that names Gofer's own repository"; fi
+grep -q 'never on its own repository' /tmp/install-self.log || { tail -n 20 /tmp/install-self.log; fail "install refused the config for another reason"; }
+[ "$(sha256sum /etc/crow/gofer-config.json)" = "$before" ] || fail "the refused config replaced the installed one"
+rm -f "$IN/config.json"
+ok "install refuses a config that names Gofer's own repository"
+
 systemd-analyze security --no-pager --offline=yes /etc/systemd/system/gofer.service | tail -n 1
 systemd-analyze security --no-pager --offline=yes --threshold=30 /etc/systemd/system/gofer.service >/dev/null || fail "gofer.service exposure is above 3.0"
 ok "gofer.service exposure is 3.0 or lower"
@@ -82,7 +90,8 @@ grep -q 'CONNECT slack.com:443' /var/log/squid/access.log || fail "the Slack cal
 ok "Gofer starts, reaches Slack through the proxy, and is refused there as expected"
 
 systemctl start gofer-mirror.service || { journalctl -u gofer-mirror -n 30 --no-pager; fail "the mirror fetch failed"; }
-[ -f /var/lib/gofer/gofer/mirrors/rafaeldavid/crow.git/HEAD ] || fail "no mirror after the fetch"
+owner="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).repos.crow.owner' "$ROOT/config.example.json")"
+[ -f "/var/lib/gofer/gofer/mirrors/$owner/crow.git/HEAD" ] || fail "no mirror after the fetch"
 grep -q 'CONNECT github.com:443' /var/log/squid/access.log || fail "the mirror fetch did not go through the proxy"
 ok "the mirror timer's fetch works through the proxy"
 

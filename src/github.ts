@@ -1,4 +1,5 @@
 import { createSign } from 'node:crypto';
+import { sameOwner } from './config.ts';
 
 type J = any;
 
@@ -77,7 +78,8 @@ export class GitHub {
 
   async installationFor(owner: string): Promise<number> {
     if (this.installationId !== null) return this.installationId;
-    const found = (await this.installations()).find((i) => i.account.toLowerCase() === owner.toLowerCase());
+    const all = await this.installations();
+    const found = all.find((i) => i.account.toLowerCase() === owner.toLowerCase()) ?? all.find((i) => sameOwner(i.account, owner));
     if (!found) throw new Error(`the GitHub App is not installed on ${owner}`);
     this.installationId = found.id;
     return found.id;
@@ -108,7 +110,9 @@ export class GitHub {
       j = await this.call('POST', `/repos/${owner}/${repo}/pulls`, token, { ...p, body: `${NO_DRAFTS_NOTE}\n${p.body}`, draft: false, maintainer_can_modify: true });
     }
     const url = String(j?.html_url ?? '');
-    if (!url.startsWith(this.o.web ?? 'https://github.com/')) throw new Error('GitHub returned an unexpected pull request address');
+    const web = this.o.web ?? 'https://github.com/';
+    const m = url.startsWith(web) ? /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url.slice(web.length)) : null;
+    if (!m || !sameOwner(m[1]!, owner) || m[2]!.toLowerCase() !== repo.toLowerCase() || Number(m[3]) !== Number(j.number)) throw new Error('GitHub returned an unexpected pull request address');
     return { number: Number(j.number), url, draft };
   }
 

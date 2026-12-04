@@ -54,6 +54,14 @@ export interface Config {
 
 export class ConfigError extends Error {}
 
+export const CROW_OWNERS = ['rafaeldavid', 'crow-direct'] as const;
+export const CROW_REPOS = ['crow', 'crow-ops-private'] as const;
+const lower = (v: string) => v.toLowerCase();
+export const crowOwner = (owner: string): boolean => (CROW_OWNERS as readonly string[]).includes(lower(owner));
+export const sameOwner = (a: string, b: string): boolean => lower(a) === lower(b) || (crowOwner(a) && crowOwner(b));
+export const crowRepo = (owner: string, name: string): boolean => crowOwner(owner) && (CROW_REPOS as readonly string[]).includes(lower(name));
+export const crowFullName = (fullName: string): boolean => { const [owner, name, ...rest] = fullName.split('/'); return rest.length === 0 && !!owner && !!name && crowRepo(owner, name); };
+
 const TEAM = /^T[A-Z0-9]{6,}$/;
 const CHANNEL = /^[CG][A-Z0-9]{6,}$/;
 const USER = /^[UW][A-Z0-9]{6,}$/;
@@ -100,6 +108,7 @@ export function parseConfig(raw: unknown): Config {
     str(key, 'a repos key', /^[a-z0-9-]{1,40}$/);
     if (typeof r?.public !== 'boolean') fail(`repos.${key}.public must be true or false`);
     repos[key] = { owner: str(r.owner, `repos.${key}.owner`, NAME), name: str(r.name, `repos.${key}.name`, NAME), base: str(r.base, `repos.${key}.base`, /^[A-Za-z0-9._/-]{1,100}$/), public: r.public };
+    if (!crowRepo(repos[key]!.owner, repos[key]!.name)) fail(`repos.${key} names ${repos[key]!.owner}/${repos[key]!.name}; Gofer works only on ${CROW_REPOS.join(' and ')}, owned by ${CROW_OWNERS.join(' or ')}, and never on its own repository`);
   }
   if (Object.keys(repos).length === 0) fail('repos must list at least one repository');
   const defaultRepo = str(c.defaultRepo, 'defaultRepo', /^[a-z0-9-]{1,40}$/);

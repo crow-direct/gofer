@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { checkRequest, parseAnswer, requestText } from '../src/buy.ts';
-import { parseConfig } from '../src/config.ts';
+import { crowFullName, parseConfig, sameOwner } from '../src/config.ts';
 import { routeAllowed, appJwt } from '../src/github.ts';
 import { looksSecret, makeLogger } from '../src/log.ts';
 import { startChecks } from '../src/main.ts';
@@ -52,6 +52,25 @@ describe('config', () => {
     assert.throws(() => config({ buy: { ...buy, maxPricePerRequest: '3.00' } }), /base units/);
     assert.throws(() => config({ buy: { ...buy, channel: 'C0OPSCHAN1' } }), /ops channel/);
     assert.throws(() => parseConfig(null), /JSON object/);
+  });
+  it('works on crow and crow-ops-private under rafaeldavid or crow-direct, and never on gofer itself', () => {
+    const repo = (owner: string, name: string) => ({ repos: { crow: { owner, name, base: 'main', public: true } } });
+    for (const [owner, name] of [['rafaeldavid', 'crow'], ['rafaeldavid', 'crow-ops-private'], ['crow-direct', 'crow'], ['crow-direct', 'crow-ops-private'], ['Crow-Direct', 'Crow']]) {
+      assert.equal(config(repo(owner!, name!)).repos.crow!.name, name, `${owner}/${name} is accepted`);
+    }
+    for (const [owner, name] of [['rafaeldavid', 'gofer'], ['crow-direct', 'gofer'], ['Crow-Direct', 'Gofer'], ['rafaeldavid', 'crow-agent-vault'], ['crow-direct', 'crow-spec'], ['someone', 'crow'], ['crow-directx', 'crow'], ['rafaeldavid', 'crow.git']]) {
+      assert.throws(() => config(repo(owner!, name!)), /works only on crow and crow-ops-private, owned by rafaeldavid or crow-direct, and never on its own repository/, `${owner}/${name} is refused`);
+    }
+  });
+
+  it('matches owners and full names across the move to crow-direct', () => {
+    assert.equal(sameOwner('rafaeldavid', 'crow-direct'), true);
+    assert.equal(sameOwner('Crow-Direct', 'RAFAELDAVID'), true);
+    assert.equal(sameOwner('someone', 'someone'), true);
+    assert.equal(sameOwner('someone', 'crow-direct'), false);
+    assert.equal(crowFullName('crow-direct/crow-ops-private'), true);
+    assert.equal(crowFullName('rafaeldavid/crow'), true);
+    for (const n of ['rafaeldavid/gofer', 'crow-direct/gofer', 'crow-direct/crow-spec', 'someone/crow', 'crow-direct/crow/x', 'crow-direct', '/crow']) assert.equal(crowFullName(n), false, n);
   });
 });
 
