@@ -1,4 +1,5 @@
 minimumReleaseAge: 20160
-minimumReleaseAgeExclude: []
+minimumReleaseAgeExclude:
+  - "@tanstack/oracles@0.0.1"
 strictDepBuilds: true
 allowBuilds: {}
