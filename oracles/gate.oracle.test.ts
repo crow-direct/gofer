@@ -5,7 +5,7 @@ import { isGit, maintainersOnly, NAMES, PATTERNS, patternsArb, spell, type Seg }
 
 const MODES = ['000000', '100644', '100755', '120000', '160000', '100664', '040000'] as const;
 const STATUSES = ['A', 'M', 'D', 'T', 'R100', 'C075'] as const;
-const LINE_KINDS = ['added', 'removed', 'context', 'long', 'longest-allowed', 'hidden', 'token', 'nul'] as const;
+const LINE_KINDS = ['added', 'removed', 'context', 'long', 'longest-allowed', 'hidden', 'token', 'nul', 'hidden-entity'] as const;
 type LineKind = (typeof LINE_KINDS)[number];
 const MAX_LINE = 10_000;
 
@@ -64,6 +64,7 @@ function lineText(kind: LineKind): string {
     case 'hidden': return '+zero​width';
     case 'token': return `+key: ${TOKEN}`;
     case 'nul': return '+a\u0000b';
+    case 'hidden-entity': return '+zero&#8203;width';
   }
 }
 
@@ -111,7 +112,7 @@ function model(h: DiffHistory): Owed {
   }
   if (kinds.includes('long')) r.add('long');
   if (kinds.includes('nul')) r.add('binary');
-  if (kinds.includes('hidden')) r.add('hidden');
+  if (kinds.includes('hidden') || kinds.includes('hidden-entity')) r.add('hidden');
   if (kinds.includes('token')) r.add('token');
   if (paths.length > h.maxFiles) r.add('files');
   if (added + removed > h.maxLines) r.add('lines');
@@ -125,7 +126,7 @@ const REASONS: Array<[RegExp, Reason]> = [
   [/a symbolic link$/, 'symlink'],
   [/a submodule$/, 'submodule'],
   [/the unusual mode/, 'mode'],
-  [/a line longer than/, 'long'],
+  [/a line longer than 10,000 characters/, 'long'],
   [/binary content/, 'binary'],
   [/invisible characters/, 'hidden'],
   [/files; the limit is/, 'files'],
@@ -175,6 +176,8 @@ const constructed: Array<{ name: string; enters: string[]; build: (g: DiffHistor
   { name: 'nothing changed', enters: ['refused-empty'], build: () => D([]) },
   { name: 'a line over ten thousand characters', enters: ['refused-long'], build: () => D([E({ lines: [3] })]) },
   { name: 'a zero-width space', enters: ['refused-hidden'], build: () => D([E({ lines: [5] })]) },
+  { name: 'a zero-width space written as an entity', enters: ['refused-hidden'], build: () => D([E({ lines: [8] })]) },
+  { name: 'a NUL byte in an added line of a text file', enters: ['refused-binary'], build: () => D([E({ lines: [7] })]) },
   { name: 'a token-shaped string', enters: ['refused-token'], build: () => D([E({ lines: [6] })]) },
 ];
 
@@ -184,7 +187,7 @@ oracleProperty<DiffHistory, Owed>({
   id: 'gate.diff',
   law: {
     statement:
-      'For every staged diff, as git prints it with --raw -z, --numstat -z and a unified patch, the gate passes it exactly when no rule refuses it: the diff is not empty; no path is inside .git at any depth or maintainers-only (the guard\'s rules, in any case); no entry is a symbolic link or a submodule, before or after; every new mode is 000000, 100644 or 100755; no added line is longer than 10,000 characters, binary, invisible or token-shaped; the distinct paths, both sides of a rename counted, number at most maxFiles; and added plus removed lines, binary files counted as zero, number at most maxLines. The result reports those paths, sorted, and those two sums, and a refusal names a rule that applies.',
+      'For every staged diff, as git prints it with --raw -z, --numstat -z and a unified patch, the gate passes it exactly when no rule refuses it: the diff is not empty; no path is inside .git at any depth or maintainers-only (the guard\'s rules, in any case); no entry is a symbolic link or a submodule, before or after; every new mode is 000000, 100644 or 100755; no added line is longer than 10,000 characters (a refusal that says so names the limit as 10,000), binary (a NUL byte, whatever numstat says), invisible (raw, or written as an HTML entity) or token-shaped; the distinct paths, both sides of a rename counted, number at most maxFiles; and added plus removed lines, binary files counted as zero, number at most maxLines. The result reports those paths, sorted, and those two sums, and a refusal names a rule that applies.',
     authority: 'README "What it can and cannot do" (paths Gofer never changes; "The diff gate also refuses symbolic links, submodules, binary content, lines over 10,000 characters, invisible characters ... token-shaped strings"); src/tools.ts calls gate with maxLines 2000 and maxFiles 50, the limits a pull request must fit.',
     limits: 'Paths are plain ASCII names from the guard vocabulary, without links. The remote-resource rule (an address outside the link allowlist next to markup that loads resources) is not covered, so added lines carry no markup or addresses. Hidden characters are a zero-width space only, and tokens one GitHub token shape. The patch has one hunk per file, and numstat and the patch are generated independently, as the gate reads them independently.',
   },

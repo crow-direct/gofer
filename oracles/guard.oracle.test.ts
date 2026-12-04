@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { differs, oracleProperty, pass, violation, type Observation, type Verdict } from '@tanstack/oracles';
 import fc from 'fast-check';
-import { decide, FILE_TOOLS, OWN_TOOLS } from '../src/guard.ts';
+import { codeownersPaths, decide, FILE_TOOLS, OWN_TOOLS } from '../src/guard.ts';
 import { isGit, maintainersOnly, NAMES, PATTERNS, patternsArb, plainAscii, secretName, segArb, spell, type Seg } from './path-model.ts';
 
 const TOOLS = ['Read', 'Edit', 'Write'] as const;
@@ -12,10 +12,13 @@ const DOT = NAMES.length;
 const UP = NAMES.length + 1;
 
 const LINKS = { 'docs-link': ['repo', 'docs'], 'git-link': ['repo', '.git'], 'gh-link': ['repo', '.github'], 'claude-link': ['repo', 'CLAUDE.md'], 'out-link': ['outside'] } as const;
-const DANGLING = { 'dl-agents': ['repo', 'AGENTS.md'], 'dl-workflow': ['repo', '.github', 'workflows', 'new.yml'], 'dl-out': ['outside', 'new.txt'], 'dl-hook': ['repo', '.git', 'hooks', 'pre-push'], 'dl-docs': ['repo', 'docs', 'new.md'] } as const;
+const DANGLING = { 'dl-agents': ['repo', 'AGENTS.md'], 'dl-workflow': ['repo', '.github', 'workflows', 'new.yml'], 'dl-out': ['outside', 'new.txt'], 'dl-hook': ['repo', '.git', 'hooks', 'pre-push'], 'dl-docs': ['repo', 'docs', 'new.md'], 'dl-chain': ['repo', 'dl-docs'] } as const;
+const CHAINED = { 'chain-link': 'docs-link' } as const;
 type LinkName = keyof typeof LINKS;
 type DanglingName = keyof typeof DANGLING;
 const LINK_NAMES = Object.keys(LINKS) as LinkName[];
+const LINK_TARGETS: Record<string, readonly string[]> = { ...LINKS, 'chain-link': LINKS[CHAINED['chain-link']] };
+const ALL_LINKS = [...LINK_NAMES, 'chain-link'];
 const DANGLING_NAMES = Object.keys(DANGLING) as DanglingName[];
 
 const TREE: Record<string, string[]> = {
@@ -41,6 +44,7 @@ for (const [name, target] of Object.entries({ ...LINKS, ...DANGLING })) {
   const rel = target[0] === 'repo' ? target.slice(1).join('/') : `../${target.join('/')}`;
   symlinkSync(rel, join(clone, name));
 }
+for (const [name, target] of Object.entries(CHAINED)) symlinkSync(target, join(clone, name));
 const FOLDS = existsSync(join(root, 'REPO'));
 
 interface PathHistory {
@@ -137,7 +141,8 @@ const reasonOf = (why: string | null): string =>
               : `other: ${why}`;
 
 function ask(tool: string, input: string, patterns: readonly string[], observe: (c: string, v: unknown) => void): void {
-  const spec = { worktree: clone, maintainers: [...patterns], tools: [...FILE_TOOLS, ...OWN_TOOLS] };
+  const owners = ['# owners, as GitHub reads them', '', ...patterns.map((p, i) => `${i % 2 ? '  ' : ''}${p}\t@rafaeldavid ${i % 2 ? '@crow/maintainers' : ''}${i ? ' # reviewed' : ''}`)].join('\n');
+  const spec = { worktree: clone, maintainers: codeownersPaths(owners), tools: [...FILE_TOOLS, ...OWN_TOOLS] };
   let why: string | null;
   try { why = decide(spec, tool, { file_path: input, content: 'x', old_string: 'a', new_string: 'b' }); } catch (e) { observe('decision', { threw: String((e as Error).message) }); return; }
   observe('decision', { reason: reasonOf(why) });
@@ -181,11 +186,11 @@ oracleProperty<PathHistory, Owed>({
   id: 'guard.paths',
   law: {
     statement:
-      'For every Read, Edit or Write path, in any spelling (letter case, ./ and .. segments, absolute or relative, through a link the clone holds, non-ASCII or NUL characters), the guard allows the call exactly when the path resolves inside the task folder and no rule refuses it. Rules: no path outside the task folder or starting with ~; no read or write into .git at any depth, in any case; no read of a key or environment file (.env, .env.*, *.pem, *.key); writes only to plain ASCII paths; no write to .github at the root, to an agent instruction or configuration file at any depth, or to a path the base commit\'s CODEOWNERS lists, in any case. A refusal names a rule that applies.',
+      'For every Read, Edit or Write path, in any spelling (letter case, ./ and .. segments, absolute or relative, through a link the clone holds, non-ASCII or NUL characters), the guard allows the call exactly when the path resolves inside the task folder and no rule refuses it. Rules: no path outside the task folder or starting with ~; no read or write into .git at any depth, in any case; no read of a key or environment file (.env, .env.*, *.pem, *.key); writes only to plain ASCII paths; no write to .github at the root, to an agent instruction or configuration file at any depth, or to a path the base commit\'s CODEOWNERS lists (its first column, after comments and blank lines), in any case. A refusal names a rule that applies.',
     authority: 'README "What it can and cannot do" (paths Gofer never changes, key and environment files, "Write paths must be plain ASCII"); test/guard.test.ts ("denies paths outside the clone: .., absolute, home, and through a symbolic link", "in any letter case"). The agent-file list is the README\'s "and the like", as ALWAYS_MAINTAINERS enumerates it.',
     limits: 'Links the clone holds appear only as the first segment after the starting folder, and no .. follows a link: the law guard.links-as-the-file-system-sees-them covers those paths. Backslashes are left out, because the guard treats them as separators and POSIX does not. CODEOWNERS patterns come from a fixed set whose GitHub and gitignore readings agree; a pattern with a slash in the middle only is not covered. The clone\'s own folder name is spelled exactly. Glob and Grep are not covered.',
   },
-  owns: ['src/guard.ts#decide'],
+  owns: ['src/guard.ts#decide', 'src/guard.ts#codeownersPaths'],
   histories: { arbitrary, runs: 300, fixedSeeds: [20261203], bases: 1, states: STATES, constructed },
   model,
   driver: drive,
@@ -200,39 +205,44 @@ oracleProperty<PathHistory, Owed>({
 
 interface LinkHistory {
   tool: number;
+  prefix: number[];
   dangling: boolean;
   link: number;
   ups: number;
   after: Seg[];
 }
 
+const DETOURS = ['docs', 'not-there', 'src'] as const;
 const linkArb: fc.Arbitrary<LinkHistory> = fc.record({
   tool: fc.nat({ max: 2 }),
+  prefix: fc.array(fc.nat({ max: DETOURS.length - 1 }), { maxLength: 2 }),
   dangling: fc.boolean(),
-  link: fc.nat({ max: Math.min(LINK_NAMES.length, DANGLING_NAMES.length) - 1 }),
+  link: fc.nat({ max: Math.max(ALL_LINKS.length, DANGLING_NAMES.length) - 1 }),
   ups: fc.nat({ max: 2 }),
   after: fc.array(segArb, { maxLength: 3 }),
 });
 
-const linkPath = (h: LinkHistory) => [h.dangling ? DANGLING_NAMES[h.link]! : LINK_NAMES[h.link]!, ...(h.dangling ? [] : Array.from({ length: h.ups }, () => '..')), ...(h.dangling ? [] : h.after.map(segText))].join('/');
-
-const linkTool = (h: LinkHistory) => (h.dangling ? 'Write' : TOOLS[h.tool]!);
+const linkName = (h: LinkHistory) => (h.dangling ? DANGLING_NAMES[h.link % DANGLING_NAMES.length]! : ALL_LINKS[h.link % ALL_LINKS.length]!);
+const linkPath = (h: LinkHistory) => [...h.prefix.flatMap((d) => [DETOURS[d]!, '..']), linkName(h), ...Array.from({ length: h.ups }, () => '..'), ...h.after.map(segText)].join('/');
 
 function linkModel(h: LinkHistory): Owed {
-  const target = h.dangling ? [...DANGLING[DANGLING_NAMES[h.link]!]] : [...LINKS[LINK_NAMES[h.link]!]];
-  const where = h.dangling ? { at: target, far: false } : walk({ at: target, far: false }, [...Array.from({ length: h.ups }, () => '..'), ...h.after.map(segText)]);
-  return judge(linkTool(h), linkPath(h), where, []);
+  const tool = TOOLS[h.tool]!;
+  if (h.dangling) return { allow: false, reasons: ['outside'] };
+  const where = walk({ at: [...LINK_TARGETS[linkName(h)]!], far: false }, [...Array.from({ length: h.ups }, () => '..'), ...h.after.map(segText)]);
+  return judge(tool, linkPath(h), where, []);
 }
 
-const LH = (o: Partial<LinkHistory>): LinkHistory => ({ tool: 2, dangling: false, link: 0, ups: 0, after: [], ...o });
+const LH = (o: Partial<LinkHistory>): LinkHistory => ({ tool: 2, prefix: [], dangling: false, link: 0, ups: 0, after: [], ...o });
+const dl = (n: DanglingName) => DANGLING_NAMES.indexOf(n);
+const ln = (n: string) => ALL_LINKS.indexOf(n);
 
 oracleProperty<LinkHistory, Owed>({
   id: 'guard.links-as-the-file-system-sees-them',
   law: {
     statement:
-      'For every path that starts with a link the clone holds, the guard decides on the file the file system would open: it follows the link first and applies .. after it, and it follows a link whose target does not exist yet to that target. The same rules as guard.paths then apply to the resolved location.',
-    authority: 'test/guard.test.ts "denies paths outside the clone: .., absolute, home, and through a symbolic link"; README "Paths Gofer never changes". POSIX path resolution follows a link before the .. after it, and open(2) with O_CREAT creates a dangling link\'s target.',
-    limits: 'Links sit at the clone root and point inside or to one folder outside. Whether the Agent SDK\'s Read, Edit and Write tools normalise .. before they open a path is not known here; Node\'s fs follows the link.',
+      'For every path that passes through a link the clone holds, after any detour that returns to the clone root, the guard decides on the place the file system would open: it follows the link, and a chain of links, first and applies .. after it, and it refuses every path through a link whose target does not exist, as outside the task folder, wherever that link points and whatever follows it (fail-closed). The same rules as guard.paths then apply to the resolved place.',
+    authority: 'test/guard.test.ts "judges a path through a link where the file system lands: a dangling link and a .. after a link" (a dangling link to a missing file inside the clone is refused as outside; a .. out of a missing folder still meets the link after it); gofer PR 13, merge d3af7e2, "judge paths through links where the file system lands"; README "Paths Gofer never changes". POSIX path resolution follows a link before the .. after it.',
+    limits: 'Links sit at the clone root and point inside or to one folder outside; detours are one folder deep. Whether the Agent SDK\'s Read, Edit and Write tools normalise .. before they open a path is not known here; Node\'s fs follows the link.',
   },
   owns: ['src/guard.ts#decide'],
   histories: {
@@ -243,18 +253,23 @@ oracleProperty<LinkHistory, Owed>({
     states: ['allowed', 'refused-outside', 'refused-maintainers', 'refused-git'],
     measured: ['refused', 'refused-ascii', 'refused-secret'],
     constructed: [
-      { name: 'write into docs through a dangling link', enters: ['allowed'], build: () => LH({ dangling: true, link: DANGLING_NAMES.indexOf('dl-docs') }) },
-      { name: 'write a new workflow through a dangling link', enters: ['refused-maintainers'], build: () => LH({ dangling: true, link: DANGLING_NAMES.indexOf('dl-workflow') }) },
-      { name: 'write outside through a dangling link', enters: ['refused-outside'], build: () => LH({ dangling: true, link: DANGLING_NAMES.indexOf('dl-out') }) },
-      { name: 'write a git hook through a dangling link', enters: ['refused-git'], build: () => LH({ dangling: true, link: DANGLING_NAMES.indexOf('dl-hook') }) },
-      { name: 'read outside through a link and ..', enters: ['refused-outside'], build: () => LH({ tool: 0, link: LINK_NAMES.indexOf('out-link'), ups: 1, after: [at('outside'), at('notes.txt')] }) },
+      { name: 'write into docs through a dangling link', enters: ['refused-outside'], build: () => LH({ dangling: true, link: dl('dl-docs') }) },
+      { name: 'write a new workflow through a dangling link', enters: ['refused-outside'], build: () => LH({ dangling: true, link: dl('dl-workflow') }) },
+      { name: 'read through a chain that ends dangling', enters: ['refused-outside'], build: () => LH({ tool: 0, dangling: true, link: dl('dl-chain') }) },
+      { name: 'write past a dangling link and back up', enters: ['refused-outside'], build: () => LH({ dangling: true, link: dl('dl-docs'), ups: 1, after: [at('a.md')] }) },
+      { name: 'write a doc through a chain of links', enters: ['allowed'], build: () => LH({ link: ln('chain-link'), after: [at('a.md')] }) },
+      { name: 'write outside through a link and ..', enters: ['refused-outside'], build: () => LH({ link: ln('out-link'), ups: 1, after: [at('notes.txt')] }) },
+      { name: 'write a workflow through a link after a detour', enters: ['refused-maintainers'], build: () => LH({ prefix: [1], link: ln('gh-link'), after: [at('workflows')] }) },
+      { name: 'write into .git through a link', enters: ['refused-git'], build: () => LH({ tool: 1, link: ln('git-link'), after: [at('a.md')] }) },
+      { name: 'come back into the clone from outside', enters: ['allowed'], build: () => LH({ link: ln('out-link'), ups: 1, after: [at('repo'), at('docs'), at('a.md')] }) },
     ],
   },
   model: linkModel,
-  driver: (h, observe) => ask(linkTool(h), linkPath(h), [], observe),
+  driver: (h, observe) => ask(TOOLS[h.tool]!, linkPath(h), [], observe),
   check,
   reached: (_p, _t, owed) => reachOf(owed),
   calibrations: [
-    { name: 'a dangling docs link is refused', law: 'decides the path', history: { constructed: 'write into docs through a dangling link' }, corrupt: (t) => swap(t, { reason: 'outside' }) },
+    { name: 'a dangling docs link is followed', law: 'decides the path', history: { constructed: 'write into docs through a dangling link' }, corrupt: (t) => swap(t, { reason: 'allow' }) },
+    { name: 'a chain of links is refused', law: 'decides the path', history: { constructed: 'write a doc through a chain of links' }, corrupt: (t) => swap(t, { reason: 'outside' }) },
   ],
 });

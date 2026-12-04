@@ -17,6 +17,7 @@ const AMOUNTS = ['missing', 'whole', 'fraction', 'with-unit', 'too-fine', 'negat
 const FENCES = ['fenced', 'unfenced', 'after-another-block'] as const;
 const JOBS = ['right', 'other', 'missing'] as const;
 const DECIMALS = 6;
+const SHAPES = ['event', 'null', 'undefined', 'text'] as const;
 
 interface Event {
   step: number;
@@ -29,6 +30,7 @@ interface Event {
   padState: boolean;
   amount: { kind: number; whole: bigint; frac: number; digits: number };
   fence: number;
+  shape: number;
 }
 interface AnswerHistory { pinned: boolean; events: Event[] }
 
@@ -43,6 +45,7 @@ const eventArb: fc.Arbitrary<Event> = fc.record({
   padState: fc.boolean(),
   amount: fc.record({ kind: fc.nat({ max: AMOUNTS.length - 1 }), whole: fc.bigInt({ min: 0n, max: 10n ** 24n }), frac: fc.nat({ max: 9_999_999 }), digits: fc.integer({ min: 1, max: 7 }) }),
   fence: fc.nat({ max: FENCES.length - 1 }),
+  shape: fc.oneof({ weight: 8, arbitrary: fc.constant(0) }, { weight: 1, arbitrary: fc.nat({ max: SHAPES.length - 1 }) }),
 });
 const arbitrary: fc.Arbitrary<AnswerHistory> = fc.record({ pinned: fc.boolean(), events: fc.array(eventArb, { maxLength: 8 }) });
 
@@ -72,7 +75,10 @@ const WHO: Record<(typeof SENDERS)[number], { user: string; bot_id?: string; app
   'other-bot': { user: CROW, bot_id: 'B0IMPOSTR1', app_id: 'A0IMPOSTR1' },
 };
 
-function render(e: Event): Record<string, unknown> {
+function render(e: Event): unknown {
+  if (SHAPES[e.shape] === 'null') return null;
+  if (SHAPES[e.shape] === 'undefined') return undefined;
+  if (SHAPES[e.shape] === 'text') return 'app_mention';
   const rows: string[] = [];
   if (JOBS[e.job] === 'right') rows.push(`job: ${jobOf(e.thread)}`);
   if (JOBS[e.job] === 'other') rows.push('job: slack-C0OTHER1-1.1');
@@ -111,7 +117,7 @@ function model(h: AnswerHistory): Owed {
     now += STEPS[e.step]!;
     for (const t of threads) if (now > T0 + DAY) t.open = false;
     const who = WHO[SENDERS[e.sender]!];
-    const fromCrow = e.mention && !e.channel && who.user === CROW && Boolean(who.bot_id || who.app_id) && (!h.pinned || who.bot_id === CROW_BOT);
+    const fromCrow = SHAPES[e.shape] === 'event' && e.mention && !e.channel && who.user === CROW && Boolean(who.bot_id || who.app_id) && (!h.pinned || who.bot_id === CROW_BOT);
     const t = e.thread < 2 ? threads[e.thread]! : null;
     const readable = FENCES[e.fence] === 'fenced' && JOBS[e.job] === 'right' && e.state >= 0;
     if (!fromCrow || !t || !t.open || !readable) { events.push({ accepted: false, late: [] }); continue; }
@@ -128,6 +134,7 @@ async function drive(h: AnswerHistory, observe: (c: string, v: unknown) => void)
   const waiter = new BuyWaiter(CONFIG(h), () => now);
   const late: BuyAnswer[] = [];
   for (const t of [0, 1]) { waiter.watch(THREADS[t]!); waiter.onLate(THREADS[t]!, (a) => late.push(a)); }
+  try { waiter.onLate(THREADS[2], (a) => late.push(a)); observe('unwatched', 'ignored'); } catch (x) { observe('unwatched', `threw: ${(x as Error).message}`); }
   for (const [i, e] of h.events.entries()) {
     now += STEPS[e.step]!;
     late.length = 0;
@@ -148,6 +155,8 @@ async function drive(h: AnswerHistory, observe: (c: string, v: unknown) => void)
 
 function check(_h: AnswerHistory, trace: ReadonlyArray<Observation>, owed: Owed): Verdict {
   const at = (cp: string) => trace.find((o) => o.checkpoint === cp)?.value;
+  const ignored = differs('unwatched', 'takes only Crow\'s answers', at('unwatched'), 'ignored', 'a late hook for a post the waiter never watched did not return quietly');
+  if (ignored) return ignored;
   for (const [i, e] of owed.events.entries()) {
     const got = at(`answer ${i}`) as { accepted: unknown; late: BuyAnswer[] } | undefined;
     const v = differs(`answer ${i}`, 'takes only Crow\'s answers', got?.accepted, e.accepted, e.accepted ? 'a readable answer from Crow\'s bot in an open purchase thread was dropped' : 'the waiter took a message that is not Crow\'s readable answer in an open purchase thread')
@@ -161,7 +170,7 @@ function check(_h: AnswerHistory, trace: ReadonlyArray<Observation>, owed: Owed)
   return pass;
 }
 
-const ok = (o: Partial<Event> = {}): Event => ({ step: 0, thread: 0, sender: 0, channel: 0, mention: true, job: 0, state: 1, padState: false, amount: { kind: 3, whole: 2n, frac: 5, digits: 1 }, fence: 0, ...o });
+const ok = (o: Partial<Event> = {}): Event => ({ step: 0, thread: 0, sender: 0, channel: 0, mention: true, job: 0, state: 1, padState: false, amount: { kind: 3, whole: 2n, frac: 5, digits: 1 }, fence: 0, shape: 0, ...o });
 const A = (events: Event[], pinned = true): AnswerHistory => ({ pinned, events });
 
 const constructed: Array<{ name: string; enters: string[]; build: (g: AnswerHistory) => AnswerHistory }> = [
@@ -173,6 +182,8 @@ const constructed: Array<{ name: string; enters: string[]; build: (g: AnswerHist
   { name: 'Crow by app only while the bot ID is pinned', enters: ['dropped'], build: () => A([ok({ sender: 1 })]) },
   { name: 'Crow by app only with no bot ID pinned', enters: ['released'], build: () => A([ok({ sender: 1 })], false) },
   { name: 'a person typing Crow\'s answer', enters: ['dropped'], build: () => A([ok({ sender: 2 })]) },
+  { name: 'a person typing Crow\'s answer with no bot ID pinned', enters: ['dropped'], build: () => A([ok({ sender: 2 })], false) },
+  { name: 'an empty event, then Crow\'s answer', enters: ['dropped', 'released'], build: () => A([ok({ shape: 1 }), ok({ shape: 2 }), ok({})]) },
   { name: 'a second answer after release', enters: ['released', 'dropped'], build: () => A([ok(), ok({ state: 3 })]) },
   { name: 'an amount finer than the token', enters: ['released', 'unreadable-amount'], build: () => A([ok({ amount: { kind: 4, whole: 1n, frac: 1, digits: 7 } })]) },
 ];
@@ -200,7 +211,7 @@ oracleProperty<AnswerHistory, Owed>({
   id: 'buy.answers',
   law: {
     statement:
-      "For every sequence of Slack events in purchase threads, the waiter takes an event exactly when it is an app_mention in the procurement channel, from Crow's user with a bot or app ID (and the pinned bot ID when one is set), in a thread it watches that is not closed and is at most 24 hours old, and the first fenced block holds a job row naming that thread's job and a state row. It then reports the state (released or settled as released; declined, vault_refused, refunded, expired, outside_rules, refused, rejected and failed as not_bought; needs_approval as itself; anything else as pending) and the amount row in base units, exactly, or null when the row is missing or not a decimal with at most the token's decimals. A released or not_bought answer closes the thread; a closed or expired thread takes nothing more, and an open one answers with its last state.",
+      "For every sequence of Slack events in purchase threads (and null, missing or text events, which it drops), the waiter takes an event exactly when it is an app_mention in the procurement channel, from Crow's user with a bot or app ID (and the pinned bot ID when one is set), in a thread it watches that is not closed and is at most 24 hours old, and the first fenced block holds a job row naming that thread's job and a state row. It then reports the state (released or settled as released; declined, vault_refused, refunded, expired, outside_rules, refused, rejected and failed as not_bought; needs_approval as itself; anything else as pending) and the amount row in base units, exactly, or null when the row is missing or not a decimal with at most the token's decimals. A released or not_bought answer closes the thread; a closed or expired thread takes nothing more, and an open one answers with its last state.",
     authority: 'test/intake.test.ts "hands Crow\'s answers to the buy waiter, and only answers in an open purchase thread from Crow\'s bot"; test/units.test.ts "reads job, state and amount rows only" and "converts amounts exactly, with no float"; README (Gofer asks Crow in #procurement; it holds no money key). The state table restates src/buy.ts parseAnswer, which follows Crow\'s answer states in its private spec; no other written source in this repository lists them. The 24-hour window restates BuyWaiter.watch.',
     limits: 'Two watched threads opened at the same moment, and a third the waiter never watched. Rows come in one order. The waiter\'s timed wait and nudge are observed only with a zero wait, so their timing is not covered.',
   },

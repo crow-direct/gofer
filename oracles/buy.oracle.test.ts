@@ -1,6 +1,6 @@
 import { differs, oracleProperty, pass, violation, type Observation, type Verdict } from '@tanstack/oracles';
 import fc from 'fast-check';
-import { checkRequest } from '../src/buy.ts';
+import { checkRequest, requestText } from '../src/buy.ts';
 import type { BuyConfig } from '../src/config.ts';
 
 type Tag = 'money' | 'seller' | 'time' | 'control' | 'markup' | 'ascii';
@@ -123,18 +123,20 @@ function refusalOf(why: string | null): string[] {
 function drive(h: RequestHistory, observe: (c: string, v: unknown) => void): void {
   try {
     const why = checkRequest(CONFIG(h), { item: text(h.item), maxPrice: { amount: amountText(h), token: TOKENS[h.token]! }, reason: text(h.reason) }, { task: h.task, day: h.day });
-    observe('request', { refused: why !== null, as: refusalOf(why) });
+    observe('request', { refused: why !== null, as: refusalOf(why), why });
   } catch (e) {
     observe('request', { threw: (e as Error).message });
   }
 }
 
-function check(_h: RequestHistory, trace: ReadonlyArray<Observation>, owed: Owed): Verdict {
-  const got = trace.find((o) => o.checkpoint === 'request')?.value as { refused: boolean; as: string[]; threw?: string } | undefined;
+function check(h: RequestHistory, trace: ReadonlyArray<Observation>, owed: Owed): Verdict {
+  const got = trace.find((o) => o.checkpoint === 'request')?.value as { refused: boolean; as: string[]; why: string | null; threw?: string } | undefined;
   if (!got || got.threw !== undefined) return violation('request', `checkRequest threw: ${got?.threw ?? 'no result'}`, 'decides the request', { actual: got, expected: owed });
   return (
     differs('request', 'decides the request', got.refused, !owed.ok, owed.ok ? 'a request inside every limit, with plain words, was refused' : 'a request that breaks a limit or a word rule was let through') ??
     (owed.ok || got.as.some((a) => owed.reasons.includes(a as Refusal)) ? undefined : violation('request', 'the refusal names a rule this request does not break', 'names a reason that applies', { actual: got.as, expected: owed.reasons })) ??
+    (got.as.includes('amount-limit') ? differs('request', 'names a reason that applies', got.why, `the price is above this agent's limit of ${tokenUnits(h.limit, 6)} tUSDC per request`, 'the price refusal does not name the limit in whole tokens') : undefined) ??
+    (got.as.includes('task-count') ? differs('request', 'names a reason that applies', got.why, `this task has made its ${h.maxPerTask} purchase request${h.maxPerTask === 1 ? '' : 's'}`, 'the count refusal does not name the task limit with its plural') : undefined) ??
     pass
   );
 }
@@ -170,7 +172,7 @@ oracleProperty<RequestHistory, Owed>({
   id: 'buy.request-limits',
   law: {
     statement:
-      "For every purchase request, checkRequest lets it through exactly when: the token is the configured symbol, spelled exactly; maxPrice.amount is base units as a canonical decimal string (no sign, point, exponent, separator, space or leading zero, at most 31 digits), above 0 and at most the agent's per-request limit, compared as whole numbers of any size; the task has made fewer purchase requests than maxPerTask and the day fewer than maxPerDay; and the item (3 to 200 characters) and the reason (3 to 300), both trimmed, are one line of plain ASCII words with no markup, mention or bracket, and name no amount or currency, no seller, no date, time or deadline, and none of Crow's command or control words. A refusal names a rule that applies.",
+      "For every purchase request, checkRequest lets it through exactly when: the token is the configured symbol, spelled exactly; maxPrice.amount is base units as a canonical decimal string (no sign, point, exponent, separator, space or leading zero, at most 31 digits), above 0 and at most the agent's per-request limit, compared as whole numbers of any size; the task has made fewer purchase requests than maxPerTask and the day fewer than maxPerDay; and the item (3 to 200 characters) and the reason (3 to 300), both trimmed, are one line of plain ASCII words with no markup, mention or bracket, and name no amount or currency, no seller, no date, time or deadline, and none of Crow's command or control words. A refusal names a rule that applies; a price refusal names the limit in whole tokens, and a task-count refusal names maxPerTask with \"request\" or \"requests\" as the number needs.",
     authority: 'README "Limits per task" ("1 purchase request per task, 5 per day, at most 3.00 tUSDC each. All are in the config"); test/units.test.ts "refuses over the price limit, over the counts, and free text that carries amounts, times, markup or commands"; test/redteam.test.ts item and reason refusals; CLAUDE.md-style money rule in this repository: base units as a decimal string, no floats (src/config.ts maxPricePerRequest).',
     limits: 'Free text is built from a fixed vocabulary of plain words and at most one tagged phrase per field; each phrase carries the rules it breaks. The word lists of the money, seller, time and control rules are not enumerated, so a phrase outside the vocabulary that a rule should catch is not tested. The token decimals are fixed at 6.',
   },
@@ -184,5 +186,62 @@ oracleProperty<RequestHistory, Owed>({
     { name: 'one unit over the limit passes', law: 'decides the request', history: { constructed: 'one base unit over the limit' }, corrupt: (t) => swap(t, { refused: false, as: [] }) },
     { name: 'past 2^53 compared as a float', law: 'decides the request', history: { constructed: 'past 2^53 against a limit one below it' }, corrupt: (t) => swap(t, { refused: false, as: [] }) },
     { name: 'a seller refused as a deadline', law: 'names a reason that applies', history: { constructed: 'an item naming a seller' }, corrupt: (t) => swap(t, { refused: true, as: ['item-time'] }) },
+  ],
+});
+
+const ENDINGS = ['', '.', '. ', '...', ' . .', '  '] as const;
+const DECIMALS = [0, 2, 6, 18] as const;
+interface TextHistory { item: number[]; itemEnd: number; reason: number[]; reasonEnd: number; pad: number; amount: bigint; decimals: number; task: number }
+const textArb: fc.Arbitrary<TextHistory> = fc.record({
+  item: fc.array(fc.nat({ max: PLAIN_WORDS.length - 1 }), { minLength: 1, maxLength: 4 }),
+  itemEnd: fc.nat({ max: ENDINGS.length - 1 }),
+  reason: fc.array(fc.nat({ max: PLAIN_WORDS.length - 1 }), { minLength: 1, maxLength: 4 }),
+  reasonEnd: fc.nat({ max: ENDINGS.length - 1 }),
+  pad: fc.nat({ max: 2 }),
+  amount: fc.oneof(fc.bigInt({ min: 1n, max: 10n ** 7n }), fc.bigInt({ min: 1n, max: 10n ** 30n })),
+  decimals: fc.nat({ max: DECIMALS.length - 1 }),
+  task: fc.nat({ max: 999_999 }),
+});
+const words = (ws: number[]) => ws.map((i) => PLAIN_WORDS[i]!).join(' ');
+const fieldText = (ws: number[], end: number, pad: number) => `${' '.repeat(pad)}${words(ws)}${ENDINGS[end]}`;
+function tokenUnits(v: bigint, decimals: number): string {
+  if (decimals === 0) return v.toString();
+  const digits = v.toString().padStart(decimals + 1, '0');
+  const whole = digits.slice(0, digits.length - decimals);
+  let frac = digits.slice(digits.length - decimals);
+  while (frac.length > 2 && frac.endsWith('0')) frac = frac.slice(0, -1);
+  return `${whole}.${frac}`;
+}
+const taskId = (h: TextHistory) => `ops-${String(h.task).padStart(6, '0')}`;
+const textModel = (h: TextHistory) => `<@U0CROWUSER> get me ${words(h.item)} under ${tokenUnits(h.amount, DECIMALS[h.decimals]!)} tUSDC. Purpose: ${words(h.reason)}. Ref ${taskId(h)}.`;
+
+oracleProperty<TextHistory, string>({
+  id: 'buy.request-text',
+  law: {
+    statement: 'For every request checkRequest lets through, the text Gofer posts to Crow is "<@crow> get me <item> under <price> <symbol>. Purpose: <reason>. Ref <task>.", where item and reason are trimmed and lose trailing dots and spaces, and the price is the base-unit amount in whole tokens, exact, with at least two decimal places and no other trailing zeros (whole tokens only for a token with no decimals).',
+    authority: 'test/task.test.ts "posts the fixed text, reads Crow\'s answer in its own thread, and returns fixed fields" ("<@U0EXAMPLE02> get me squares.csv with 6 rows under 3.00 tUSDC. Purpose: table for the market slide. Ref ops-000001."); test/units.test.ts requestText (3000000 and 2500000 base units read 3.00 and 2.50 tUSDC); README "at most 3.00 tUSDC each"; the base-unit money rule (no floats).',
+    limits: 'Words come from the plain vocabulary that checkRequest lets through; token decimals are 0, 2, 6 or 18.',
+  },
+  owns: ['src/buy.ts#requestText'],
+  histories: {
+    arbitrary: textArb,
+    runs: 200,
+    fixedSeeds: [20261203],
+    bases: 1,
+    states: ['fraction', 'whole', 'trimmed'],
+    constructed: [
+      { name: 'three tokens at six decimals', enters: ['whole', 'trimmed'], build: (): TextHistory => ({ item: [16, 10, 9, 0], itemEnd: 1, reason: [4], reasonEnd: 3, pad: 1, amount: 3_000_000n, decimals: 2, task: 1 }) },
+      { name: 'one base unit at eighteen decimals', enters: ['fraction'], build: (): TextHistory => ({ item: [0], itemEnd: 0, reason: [4], reasonEnd: 0, pad: 0, amount: 1n, decimals: 3, task: 42 }) },
+    ],
+  },
+  model: textModel,
+  driver: (h, observe) => {
+    const c: BuyConfig = { channel: 'C0PROCURE1', crowBotUserId: 'U0CROWUSER', crowBotId: '', token: { symbol: 'tUSDC', decimals: DECIMALS[h.decimals]! }, maxPricePerRequest: '1', maxPerTask: 1, maxPerDay: 1, waitSec: 10, inPrivateRepoTasks: false, catalogue: 'squares' };
+    try { observe('text', requestText(c, { item: fieldText(h.item, h.itemEnd, h.pad), maxPrice: { amount: h.amount.toString(), token: 'tUSDC' }, reason: fieldText(h.reason, h.reasonEnd, h.pad) }, taskId(h))); } catch (e) { observe('text', { threw: (e as Error).message }); }
+  },
+  check: (_h, trace, owed) => differs('text', 'posts the fixed text', trace.find((o) => o.checkpoint === 'text')?.value, owed, 'the request text differs from the fixed form, or the price is not the exact amount in whole tokens') ?? pass,
+  reached: (h) => [h.amount % 10n ** BigInt(DECIMALS[h.decimals]!) === 0n ? 'whole' : 'fraction', ...(h.itemEnd || h.reasonEnd || h.pad ? ['trimmed'] : [])],
+  calibrations: [
+    { name: 'three tokens shown as 3', law: 'posts the fixed text', history: { constructed: 'three tokens at six decimals' }, corrupt: (t) => t.map((o) => (o.checkpoint === 'text' ? { ...o, value: String(o.value).replace(' 3.00 ', ' 3 ') } : o)) },
   ],
 });
