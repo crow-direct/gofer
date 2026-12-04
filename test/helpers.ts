@@ -33,7 +33,7 @@ export function config(over: Record<string, unknown> = {}): Config {
     teamId: 'T0EXAMPLE01',
     opsChannels: [OPS],
     members: [MEMBER],
-    repos: { crow: { owner: 'rafaeldavid', name: 'crow', base: 'main', public: true }, private: { owner: 'rafaeldavid', name: 'ops-notes', base: 'main', public: false } },
+    repos: { crow: { owner: 'rafaeldavid', name: 'crow', base: 'main', public: true }, private: { owner: 'rafaeldavid', name: 'crow-ops-private', base: 'main', public: false } },
     defaultRepo: 'crow',
     github: { clientId: 'Iv23liTEST1234' },
     buy: { channel: PROC, crowBotUserId: CROW_USER, crowBotId: CROW_BOT, token: { symbol: 'tUSDC', decimals: 6 }, maxPricePerRequest: '3000000', maxPerTask: 1, maxPerDay: 5, waitSec: 10, inPrivateRepoTasks: false, catalogue: 'squares: squares.csv with a number of rows. At most 3 tUSDC.' },
@@ -64,7 +64,7 @@ export class FakeSlack implements Slack {
   texts(channel?: string) { return this.posts.filter((p) => !channel || p.channel === channel).map((p) => p.text); }
 }
 
-export interface GhStandIn { base: string; requests: Array<{ method: string; path: string; body: J; auth: string }>; tokens: string[]; failPush?: boolean; noDrafts?: boolean; close(): Promise<void>; status: Record<string, number> }
+export interface GhStandIn { base: string; requests: Array<{ method: string; path: string; body: J; auth: string }>; tokens: string[]; failPush?: boolean; noDrafts?: boolean; installs?: string[]; prOwner?: string; close(): Promise<void>; status: Record<string, number> }
 
 export async function startGitHub(): Promise<GhStandIn> {
   const requests: GhStandIn['requests'] = [];
@@ -81,12 +81,13 @@ export async function startGitHub(): Promise<GhStandIn> {
       const send = (code: number, j: J) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(j === null ? '' : JSON.stringify(j)); };
       const forced = status[`${req.method} ${path.replace(/\d+/g, 'N')}`];
       if (forced) return send(forced, { message: 'forced' });
-      if (req.method === 'GET' && path === '/app/installations') return send(200, [{ id: 42, account: { login: 'rafaeldavid' } }]);
-      if (req.method === 'POST' && /^\/app\/installations\/42\/access_tokens$/.test(path)) { const t = `ghs_standin${String(++n).padStart(30, '0')}`; tokens.push(t); return send(201, { token: t, expires_at: '2026-12-02T23:00:00Z' }); }
+      if (req.method === 'GET' && path === '/app/installations') return send(200, (stand.installs ?? ['rafaeldavid']).map((login, i) => ({ id: 42 + i, account: { login } })));
+      if (req.method === 'POST' && /^\/app\/installations\/4\d\/access_tokens$/.test(path)) { const t = `ghs_standin${String(++n).padStart(30, '0')}`; tokens.push(t); return send(201, { token: t, expires_at: '2026-12-02T23:00:00Z' }); }
       if (req.method === 'DELETE' && path === '/installation/token') { res.writeHead(204); res.end(); return; }
       if (req.method === 'GET' && path === '/installation/repositories') return send(200, { repositories: [{ full_name: 'rafaeldavid/crow' }] });
       if (req.method === 'POST' && /\/pulls$/.test(path) && body?.draft === true && stand.noDrafts) return send(422, { message: 'Validation Failed', errors: [{ resource: 'PullRequest', code: 'custom', message: 'Draft pull requests are not supported in this repository.' }] });
-      if (req.method === 'POST' && /\/pulls$/.test(path)) return send(201, { number: 913, html_url: 'https://github.com/rafaeldavid/crow/pull/913' });
+      const pulls = /^\/repos\/([^/]+)\/([^/]+)\/pulls$/.exec(path);
+      if (req.method === 'POST' && pulls) return send(201, { number: 913, html_url: `https://github.com/${stand.prOwner ?? pulls[1]}/${pulls[2]}/pull/913` });
       if (req.method === 'POST' && /\/labels$/.test(path)) return send(200, [{ name: 'agent' }]);
       send(404, { message: 'Not Found' });
     });

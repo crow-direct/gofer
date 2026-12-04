@@ -86,7 +86,7 @@ describe('intake', () => {
     await m.intake.onEnvelope(envelope(mention('repo: private\nfix the log')));
     await m.intake.onEnvelope(envelope(mention('please use repo: private')));
     await m.intake.drained();
-    assert.deepEqual(m.runs.map((r) => r.repo), ['ops-notes', 'crow']);
+    assert.deepEqual(m.runs.map((r) => r.repo), ['crow-ops-private', 'crow']);
   });
 
   it('queues behind a running task, refuses when the queue is full, and stops a waiting task', async () => {

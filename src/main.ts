@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { BuyWaiter } from './buy.ts';
-import { assertPrivateFile, readConfig, type Config } from './config.ts';
+import { assertPrivateFile, CROW_REPOS, crowFullName, readConfig, sameOwner, type Config } from './config.ts';
 import { writeAskpass, type GitEnv } from './git.ts';
 import { GitHub } from './github.ts';
 import { Intake } from './intake.ts';
@@ -102,11 +102,12 @@ async function check(configPath: string): Promise<void> {
   const installs = await github.installations();
   if (installs.length === 0) console.log('GitHub: the App has no installation. Install it on the repositories of the config.');
   for (const i of installs) {
-    const owner = Object.values(config.repos).find((r) => r.owner.toLowerCase() === i.account.toLowerCase())?.owner;
-    if (!owner) { console.log(`GitHub: installation on ${i.account}, which no repository of the config names.`); continue; }
-    const repo = Object.values(config.repos).find((r) => r.owner === owner)!;
-    const repos = await github.withToken(owner, repo.name, { metadata: 'read' }, (t) => github.repositories(t));
+    const repo = Object.values(config.repos).find((r) => r.owner.toLowerCase() === i.account.toLowerCase()) ?? Object.values(config.repos).find((r) => sameOwner(r.owner, i.account));
+    if (!repo) { console.log(`GitHub: installation on ${i.account}, which no repository of the config names.`); continue; }
+    const repos = await github.withToken(repo.owner, repo.name, { metadata: 'read' }, (t) => github.repositories(t));
     console.log(`GitHub: installed on ${i.account}; this token reaches ${repos.join(', ') || 'no repository'}.`);
+    const outside = repos.filter((r) => !crowFullName(r));
+    if (outside.length) console.log(`GitHub: the installation also reaches ${outside.join(', ')}. Gofer works only on ${CROW_REPOS.join(' and ')}: take the others off the App's installation.`);
   }
   console.log(`Secrets: the four GOFER_ values are present (values not shown). Buy tool: ${config.buy ? `on, channel ${config.buy.channel}` : 'off'}.`);
 }

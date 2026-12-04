@@ -62,7 +62,7 @@ fi
 
 if [ -f "$IN/config.json" ]; then
   (cd "$SRV/gofer" && node --no-warnings --input-type=module -e 'const { parseConfig } = await import("./src/config.ts"); const { readFileSync } = await import("node:fs"); parseConfig(JSON.parse(readFileSync(process.argv[1], "utf8")));' "$IN/config.json") \
-    || die "the uploaded config does not pass Gofer's parser"
+    || die "the uploaded config does not pass Gofer's parser (the line above says why; Gofer works only on crow and crow-ops-private)"
   install -m 0640 -o root -g gofer "$IN/config.json" "$ETC/gofer-config.json"
   say "config installed"
 fi

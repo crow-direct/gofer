@@ -25,17 +25,40 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  # The gitleaks command-line tool, not gitleaks/gitleaks-action, which needs a paid licence key in an organization (T-705, T-058 phase B).
+  # Scan range, as the action's v3.0.0: a push scans its commits (first^..last, first parent, no merges; -1 for one commit; nothing
+  # for none); a pull request scans its own commits, base..head, first parent, no merges.
   gitleaks:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
+      - name: Fetch gitleaks 8.30.1 and check its SHA-256
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Scan the commits the event names
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          range=""
+          case "$EVENT" in
+            push)
+              n=$(jq '.commits | length' "$GITHUB_EVENT_PATH")
+              if [ "$n" -eq 0 ]; then echo "No commits to scan."; exit 0; fi
+              first=$(jq -r '.commits[0].id' "$GITHUB_EVENT_PATH")
+              last=$(jq -r '.commits[-1].id' "$GITHUB_EVENT_PATH")
+              if [ "$first" = "$last" ]; then range="-1 $last"; else range="--no-merges --first-parent $first^..$last"; fi
+              ;;
+            pull_request)
+              range="--no-merges --first-parent $BASE..$HEAD"
+              ;;
+          esac
+          echo "Scan range: ${range:-the whole history}"
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose ${range:+"--log-opts=$range"} .
