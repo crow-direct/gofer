@@ -62,7 +62,7 @@ No session does these steps; they are Rafa's.
 9. **Check.** Run `check`. Copy Gofer's bot ID from its output.
 10. **Crow's app.** Add Gofer's bot ID to `requesters` in `~/crow-slack/config.json` and restart Crow's app. Run `pair`, and put Crow's bot ID in `buy.crowBotId`.
 11. **Register.** Add the three 1Password items to Crow's secrets register.
-12. **Live check.** Start with `run`, and follow the spec's live check (section 14) and `redteam/live.md`.
+12. **Live check.** Start with `run`, and follow the spec's live check (section 14) and the live attack steps, kept privately in crow-ops-private (`research/2026-12-02-gofer-live-attacks.md`).
 
 ## On its own machine
 
@@ -98,7 +98,7 @@ Gofer's always-on home is a small server of its own, apart from the procurement 
 | `src/say.ts`, `src/log.ts` | Message texts and escaping; logs with redaction, state files |
 | `src/slack.ts`, `src/socket.ts` | From `crow-slack-app` |
 | `test/` | Stand-ins and tests; `pnpm test` |
-| `redteam/` | The hand-run SDK layer check and the live attack steps |
+| `redteam/` | The hand-run SDK layer check |
 | `deploy/` | The machine: install and deploy scripts, units, the proxy's allowlist, the secrets manifest, the heartbeat config, the CI install test |
 
 ## Rules for this repository
