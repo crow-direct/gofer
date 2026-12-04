@@ -6,9 +6,11 @@ on:
       - pnpm-lock.yaml
       - package.json
       - pnpm-workspace.yaml
+      - osv-scanner.toml
       - .github/workflows/dependency-scan.yml
-  push:
-    branches: [main]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,10 +24,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          path: head
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
       - name: Fetch OSV-Scanner v2.7.0 and check its SHA-256
         run: |
           curl -fsSL --proto '=https' -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_linux_amd64
           echo "160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
-      - name: Scan the lockfile for known vulnerabilities and malicious packages
+      - name: Scan the lockfile for any known vulnerability or malicious package
+        if: github.event_name != 'pull_request'
+        working-directory: head
         run: '"$RUNNER_TEMP/osv-scanner" scan source --recursive ./'
+      - name: Fail on advisories the pull request adds
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          for side in base head; do
+            code=0
+            (cd "$side" && "$RUNNER_TEMP/osv-scanner" scan source --recursive --format json ./ > "$RUNNER_TEMP/$side.json") || code=$?
+            case "$code" in 0|1|128) ;; *) echo "OSV-Scanner exited with code $code on the $side commit."; exit "$code" ;; esac
+            jq -r '.results[]?.packages[]? | .package as $p | .groups[]?.ids[] | "\(.) \($p.ecosystem) \($p.name)"' "$RUNNER_TEMP/$side.json" | sort -u > "$RUNNER_TEMP/$side.txt"
+            echo "Advisories on the $side commit:"; cat "$RUNNER_TEMP/$side.txt"
+          done
+          x=$(for side in base head; do if [ -f "$side/pnpm-workspace.yaml" ]; then yq -o=json -I=0 '.minimumReleaseAgeExclude // []' "$side/pnpm-workspace.yaml"; else echo '[]'; fi; done | jq -cs 'add | unique')
+          jq -r --argjson x "$x" '.results[]?.packages[]? | .package as $p | .groups[]?.ids[] | select(startswith("MAL-") or any($x[]; sub("(?<=.)@.*$"; "") | gsub("\\*"; ".*") as $re | $p.name | test("^" + $re + "$"))) | "\(.) \($p.ecosystem) \($p.name)"' "$RUNNER_TEMP/head.json" > "$RUNNER_TEMP/always.txt"
+          comm -13 "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/head.txt" | sort -u - "$RUNNER_TEMP/always.txt" > "$RUNNER_TEMP/fail.txt"
+          echo "Release-age exclusions, scanned in full: $x"
+          echo "Advisories this pull request adds, plus any malicious package or excluded package on the head:"; cat "$RUNNER_TEMP/fail.txt"
+          test ! -s "$RUNNER_TEMP/fail.txt"
