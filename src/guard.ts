@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { HookCallback, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
 
 export const FILE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'] as const;
@@ -40,21 +40,29 @@ const SECRET_SEGMENT = (glob: string) => glob.toLowerCase().split(/[\\/]/).some(
 export const SECRET_FILE = (name: string) => { const n = name.toLowerCase(); return n === '.env' || n.startsWith('.env.') || n.endsWith('.pem') || n.endsWith('.key'); };
 const ASCII_PATH = /^[\x20-\x7e]+$/;
 
+function landing(start: string, segments: string[]): string | null {
+  let at = start;
+  for (const seg of segments) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') { at = dirname(at); continue; }
+    const next = join(at, seg);
+    let link: boolean;
+    try { link = lstatSync(next).isSymbolicLink(); } catch { at = next; continue; }
+    if (!link) { at = next; continue; }
+    try { at = realpathSync(next); } catch { return null; }
+  }
+  return at;
+}
+
 export function insideClone(root: string, p: string): string | null {
   if (typeof p !== 'string' || p.includes('\0')) return null;
   if (p.startsWith('~')) return null;
-  const abs = resolve(root, p);
-  let probe = abs;
-  const rest: string[] = [];
-  while (!existsSync(probe)) {
-    const up = dirname(probe);
-    if (up === probe) return null;
-    rest.unshift(basename(probe));
-    probe = up;
-  }
-  let real: string;
-  try { real = join(realpathSync(probe), ...rest); } catch { return null; }
-  const rel = relative(root, real);
+  let base: string;
+  try { base = realpathSync(root); } catch { return null; }
+  const parts = p.split(sep === '\\' ? /[\\/]/ : '/');
+  const real = isAbsolute(p) ? landing(realpathSync(sep), parts) : landing(base, parts);
+  if (real === null) return null;
+  const rel = relative(base, real);
   if (rel === '') return '';
   if (rel.startsWith('..') || isAbsolute(rel)) return null;
   return rel.split(sep).join('/');
