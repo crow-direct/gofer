@@ -79,24 +79,24 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     const maintainers = codeownersPaths(owners);
     const { server, names } = buildServer({
       signal: abort.signal, inflight,
-      task: t, config: c, paths, env: d.git, maintainers, github: d.github, slack: d.slack, state: d.state, waiter: d.waiter, gitBase: d.gitBase, log: d.log,
+      task: t, config: c, paths, env: d.git, maintainers, github: d.github, slack: d.slack, state: d.state, waiter: d.waiter, gitBase: d.gitBase, mirrors: d.dirs.mirrors, log: d.log,
       usage: () => ({ turns: progress.turns, costMicroUsd: progress.costMicroUsd, tokens: progress.tokens }),
       onPushed: (b) => { pushed = b; },
       onPrFailed: (why) => { prFailed = why; },
       onPr: (p) => { pr = { number: p.number, url: p.url, draft: p.draft, files: p.gate.paths.length, added: p.gate.added, removed: p.gate.removed }; },
-      onBuy: (asked, a) => void post(`Asked Crow to buy ${fromModel(asked.text.replace(/^<@[A-Z0-9]+> get me /, '').replace(/ Ref ops-\d+\.$/, ''), c.linkAllowlist, 300)} Thread: ${asked.link ?? `<#${c.buy!.channel}>`}. ${buyLine(a.state, a.amountBaseUnits, c)}`),
-      onLateBuy: (a) => void post(buyLine(a.state, a.amountBaseUnits, c)),
+      onBuy: (asked, a) => void post(`Asked Crow, at most ${asked.amount} ${c.buy!.token.symbol}: "${fromModel(asked.text.replace(/^<@[A-Z0-9]+> /, '').replace(/\n/g, ' / '), c.linkAllowlist, 300)}" Thread: ${asked.link ?? `<#${c.buy!.channel}>`}. ${buyLine(a.state, a.amountBaseUnits, c, a.question, t.member)}`),
+      onLateBuy: (a) => void post(buyLine(a.state, a.amountBaseUnits, c, a.question, t.member)),
     });
     const workers = c.workersEnabled ? Object.fromEntries(t.model.workers.map((w) => [w, c.workers[w]!])) : {};
     workerNames = Object.keys(workers);
     const hook = guard({ worktree: paths.workTree, maintainers, tools: [...FILE_TOOLS, ...names], workers: workerNames, agentCalls: { n: 0 }, maxAgentCalls: 6 },
       (tool, why, agentId) => d.log('guard.denied', { task: t.id, tool, why, ...(agentId ? { agentId } : {}) }));
-    const catalogue = names.includes('mcp__gofer__ask_crow_to_buy') ? c.buy!.catalogue : null;
+    const buying = names.includes('mcp__gofer__ask_crow_to_buy');
     const configured = [...Object.values(c.models).map((m) => m.id), ...Object.values(c.workers).map((w) => w.id)];
     const pinOf = (family: string) => configured.find((id) => id.startsWith(`claude-${family}-`)) ?? t.model.id;
     const options = buildOptions({
       worktree: paths.workTree, limits: c.limits, model: t.model, workers, pins: { sonnet: pinOf('sonnet'), opus: pinOf('opus'), haiku: pinOf('haiku'), fable: pinOf('fable') },
-      anthropicKey: d.anthropicKey, proxy: d.proxy, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, catalogue,
+      anthropicKey: d.anthropicKey, proxy: d.proxy, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, buying,
       onSwitch: (from, to) => { progress.reason = `switch: the SDK switched the model from ${from} to ${to}`; d.log('model.switched', { task: t.id, from, to }); },
     });
     if (abort.signal.aborted) throw new Error('stopped before the model started');
@@ -198,11 +198,12 @@ const costLine = (r: any, ms: number, alias: string) => {
   return `Cost on ${alias}: ${usdMicro(Math.round((Number(r.total_cost_usd) || 0) * 1e6))} (estimate), ${thousands(all)} tokens, ${Number(r.num_turns) || 0} turns, ${minSec(ms)}.`;
 };
 
-export function buyLine(state: string, amount: string | null, c: Config): string {
+export function buyLine(state: string, amount: string | null, c: Config, question?: string, member?: string): string {
   const sym = c.buy?.token.symbol ?? '';
   const dec = c.buy?.token.decimals ?? 0;
   const amt = amount ? ` ${units(amount, dec)} ${sym}` : '';
   if (state === 'needs_approval') return 'Crow: needs approval. An approver decides in #procurement.';
+  if (state === 'needs_consent') return `Crow asks: "${fromModel(question ?? 'a question', c.linkAllowlist, 400)}" ${member ? `<@${member}>, reply` : 'Reply'} here with "@Gofer" and your answer, such as "@Gofer yes", and Gofer passes it to Crow word for word. Nothing is bought until Crow has your yes.`;
   if (state === 'released') return `Crow: delivered and paid,${amt || ' amount not read'}.`;
   if (state === 'not_bought') return 'Crow: not bought.';
   return 'Crow: no answer yet. The answer will follow here.';

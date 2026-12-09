@@ -8,7 +8,7 @@
   ],
   "repos": {
     "crow": {
-      "owner": "rafaeldavid",
+      "owner": "crow-direct",
       "name": "crow",
       "base": "main",
       "public": true
@@ -32,8 +32,7 @@
     "maxPerTask": 1,
     "maxPerDay": 5,
     "waitSec": 90,
-    "inPrivateRepoTasks": false,
-    "catalogue": "squares: squares.csv with a number of rows. At most 3 tUSDC."
+    "inPrivateRepoTasks": false
   },
   "models": {
     "sonnet": {

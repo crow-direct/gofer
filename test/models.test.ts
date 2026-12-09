@@ -239,7 +239,7 @@ describe('the real init message of SDK 0.3.327 (measured on the machine, 2026-12
   it('asks the SDK to turn the built-in plugins and bundled skills off', async () => {
     const { buildOptions } = await import('../src/agent.ts');
     const c = config();
-    const o = buildOptions({ worktree: '/w', limits: c.limits, model: c.models.sonnet!, workers: {}, pins: {}, anthropicKey: 'k', home: '/h', claudeConfig: '/c', server: {} as any, ownTools: [], hook: async () => ({}), onSwitch: () => {}, abort: new AbortController(), catalogue: null });
+    const o = buildOptions({ worktree: '/w', limits: c.limits, model: c.models.sonnet!, workers: {}, pins: {}, anthropicKey: 'k', home: '/h', claudeConfig: '/c', server: {} as any, ownTools: [], hook: async () => ({}), onSwitch: () => {}, abort: new AbortController(), buying: false });
     assert.deepEqual((o.settings as any).enabledPlugins, { 'cc-plugin-agents-md@builtin': false, 'cc-plugin-privacy@builtin': false, 'cc-plugin-plugin-authoring@builtin': false });
     assert.equal(o.env!.CLAUDE_CODE_DISABLE_BUNDLED_SKILLS, '1');
   });
