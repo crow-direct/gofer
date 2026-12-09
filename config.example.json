@@ -32,7 +32,11 @@
     "maxPerTask": 1,
     "maxPerDay": 5,
     "waitSec": 90,
-    "inPrivateRepoTasks": false
+    "inPrivateRepoTasks": false,
+    "deliveryToPr": true,
+    "maxDeliveryBytes": 2000000,
+    "askCrow": true,
+    "maxAsksPerDay": 5
   },
   "models": {
     "sonnet": {

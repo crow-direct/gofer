@@ -11,6 +11,7 @@ export interface GateInput {
   maintainers: string[];
   linkAllowlist: string[];
   limits: GateLimits;
+  longLinesIn?: string;
 }
 
 export interface GateResult {
@@ -55,6 +56,25 @@ export function hunkLines(patch: string): { added: string[]; removed: string[] }
   return { added, removed };
 }
 
+export const DELIVERY_FILE = /^(?:purchases\/0x[0-9a-f]{64}|deliveries\/ops-[0-9]{6}-[0-9]{10,20})\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+export function addedByPath(patch: string): Array<{ path: string | null; line: string }> {
+  const out: Array<{ path: string | null; line: string }> = [];
+  let inHunk = false;
+  let path: string | null = null;
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('diff --git ')) { inHunk = false; path = null; continue; }
+    if (!inHunk && line.startsWith('+++ ')) { const p = line.slice(4); path = p.startsWith('b/') ? p.slice(2) : null; continue; }
+    if (line.startsWith('@@')) { inHunk = true; continue; }
+    if (inHunk && line.startsWith('+')) out.push({ path, line: line.slice(1) });
+  }
+  return out;
+}
+
+export const longLineOutside = (patch: string, exempt: string | null): boolean => addedByPath(patch).some((a) => a.line.length > MAX_LINE && (exempt === null || a.path !== exempt));
+
+const MARKUP_FILE = /\.(?:html?|xhtml|svg|xml|md|markdown|mdx|rst|adoc)$/i;
+
 export function gate(i: GateInput): GateResult {
   const entries = parseRaw(i.raw);
   const paths = [...new Set(entries.flatMap((e) => e.paths))].sort();
@@ -69,9 +89,12 @@ export function gate(i: GateInput): GateResult {
     removed += m[2] === '-' ? 0 : Number(m[2]);
   }
   const lines = hunkLines(i.patch);
-  const longLine = lines.added.find((l) => l.length > MAX_LINE);
+  const exempt = i.longLinesIn !== undefined && DELIVERY_FILE.test(i.longLinesIn) && !/README\.md$/i.test(i.longLinesIn) ? i.longLinesIn : null;
+  const byPath = addedByPath(i.patch);
+  const longLine = byPath.some((a) => a.line.length > MAX_LINE && (exempt === null || a.path !== exempt)) ? true : undefined;
   const addedRaw = lines.added.join('\n');
   const addedText = decodeEntities(addedRaw);
+  const loadText = exempt !== null && !MARKUP_FILE.test(exempt) ? decodeEntities(byPath.filter((a) => a.path !== exempt).map((a) => a.line).join('\n')) : addedText;
   const removedText = decodeEntities(lines.removed.join('\n'));
   const before = new Set(linkHosts(removedText));
   const newHosts = linkHosts(addedText).filter((h) => !before.has(h));
@@ -94,8 +117,8 @@ export function gate(i: GateInput): GateResult {
   if (HIDDEN.test(addedRaw) || HIDDEN.test(addedText)) return result('the change adds invisible characters (Unicode tags, zero-width or bidi controls)');
   if (paths.length > i.limits.maxFiles) return result(`the change touches ${paths.length} files; the limit is ${i.limits.maxFiles}`);
   if (added + removed > i.limits.maxLines) return result(`the change has ${added + removed} changed lines; the limit is ${i.limits.maxLines}`);
-  if (LOADS.test(addedText)) {
-    for (const m of addedText.matchAll(ABSOLUTE)) {
+  if (LOADS.test(loadText)) {
+    for (const m of loadText.matchAll(ABSOLUTE)) {
       const u = m[0].startsWith('//') ? `https:${m[0]}` : m[0];
       if (!allowedUrl(u, i.linkAllowlist)) return result('the change adds a remote image, embed or address from outside the link allowlist next to markup that loads resources');
     }
