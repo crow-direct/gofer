@@ -36,7 +36,7 @@ export function config(over: Record<string, unknown> = {}): Config {
     repos: { crow: { owner: 'rafaeldavid', name: 'crow', base: 'main', public: true }, private: { owner: 'rafaeldavid', name: 'crow-ops-private', base: 'main', public: false } },
     defaultRepo: 'crow',
     github: { clientId: 'Iv23liTEST1234' },
-    buy: { channel: PROC, crowBotUserId: CROW_USER, crowBotId: CROW_BOT, token: { symbol: 'tUSDC', decimals: 6 }, maxPricePerRequest: '3000000', maxPerTask: 1, maxPerDay: 5, waitSec: 10, inPrivateRepoTasks: false, catalogue: 'squares: squares.csv with a number of rows. At most 3 tUSDC.' },
+    buy: { channel: PROC, crowBotUserId: CROW_USER, crowBotId: CROW_BOT, token: { symbol: 'tUSDC', decimals: 6 }, maxPricePerRequest: '3000000', maxPerTask: 1, maxPerDay: 5, waitSec: 10, inPrivateRepoTasks: false },
     models: {
       sonnet: { id: 'claude-sonnet-5-5', effort: 'medium', maxCostCents: 200, outputCentsPerMTok: 1000 },
       opus: { id: 'claude-opus-5-5', effort: 'medium', maxCostCents: 400, outputCentsPerMTok: 2000, workers: ['reader'] },

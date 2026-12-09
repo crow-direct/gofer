@@ -238,30 +238,45 @@ describe('the diff gate on real diffs', () => {
 });
 
 describe('a purchase inside a task', () => {
-  const buy: Step = { tool: 'mcp__gofer__ask_crow_to_buy', input: { item: 'squares.csv with 6 rows', maxPrice: { amount: '3000000', token: 'tUSDC' }, reason: 'table for the market slide' } };
+  const buy: Step = { tool: 'mcp__gofer__ask_crow_to_buy', input: { request: 'get me squares.csv with 6 rows under 3 tUSDC, for the market slide' } };
 
-  it('posts the fixed text, reads Crow\'s answer in its own thread, and returns fixed fields', async () => {
+  it('posts the request as written after Crow\'s mention, reads Crow\'s answer in its own thread, and returns fixed fields', async () => {
     const s = await setup([buy, { final: 'Bought.' }]);
     s.slack.onPost = (p) => {
       if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'released'], ['amount', '2.5 tUSDC']])), 20);
     };
     await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
     const asked = s.slack.posts.find((p) => p.channel === PROC)!;
-    assert.equal(asked.text, '<@U0EXAMPLE02> get me squares.csv with 6 rows under 3.00 tUSDC. Purpose: table for the market slide. Ref ops-000001.');
+    assert.equal(asked.text, '<@U0EXAMPLE02> get me squares.csv with 6 rows under 3 tUSDC, for the market slide');
     assert.deepEqual(s.played.results[0]!.out, { state: 'released', jobId: `slack-${PROC}-${asked.ts}`, amountBaseUnits: '2500000', thread: `https://example.slack.com/archives/${PROC}/p${asked.ts.replace('.', '')}` });
     assert.match(s.slack.texts(OPS).join('\n'), /Crow: delivered and paid, 2\.50 tUSDC\./);
   });
 
-  it('nudges once with a status request, then returns pending and relays the late answer', async () => {
+  it('sends no command of Crow\'s own, returns pending after the wait, and relays the late answer', async () => {
     const s = await setup([buy, { final: 'Asked.' }]);
     (s.d.config.buy as any).waitSec = 1;
     await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
     const asked = s.slack.posts.find((p) => p.channel === PROC && !p.thread_ts)!;
-    const nudges = s.slack.posts.filter((p) => p.channel === PROC && p.thread_ts === asked.ts);
-    assert.deepEqual(nudges.map((n) => n.text), ['<@U0EXAMPLE02> status']);
+    assert.deepEqual(s.slack.posts.filter((p) => p.channel === PROC && p.thread_ts === asked.ts), []);
     assert.equal(s.played.results[0]!.out.state, 'pending');
     s.d.waiter!.accept(crowAnswer(asked.ts, [['job', `slack-${PROC}-${asked.ts}`], ['state', 'needs_approval'], ['amount', '3 tUSDC']], '<@U0X> <@U0GOFERBOT> Approval needed'));
     assert.equal(s.slack.texts(OPS).at(-1), 'Crow: needs approval. An approver decides in #procurement.');
+  });
+
+  it('relays Crow\'s seller question to the member in the task thread, and tells the model not to ask again', async () => {
+    const s = await setup([{ tool: 'mcp__gofer__ask_crow_to_buy', input: { request: 'get me squares.csv with 6 rows from Acme Data under 3 tUSDC' } }, { final: 'Crow asked.' }]);
+    const Q = 'I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them. Nothing is bought until then.';
+    s.slack.onPost = (p) => {
+      if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_consent'], ['seller', 'Crow\'s test seller']], `<@U0GOFERBOT> ${Q}`)), 20);
+    };
+    await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
+    const out = s.played.results[0]!.out;
+    assert.equal(out.state, 'needs_consent');
+    assert.equal(out.question, Q);
+    assert.match(out.next, /Do not ask Crow again/);
+    const ops = s.slack.texts(OPS).join('\n');
+    assert.ok(ops.includes(`Crow asks: "${Q.replace(/"/g, '"')}" <@${MEMBER}>, reply here with "@Gofer" and your answer`), ops);
+    assert.equal(s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).length, 1);
   });
 
   it('allows one request per task; a second call asks nothing', async () => {

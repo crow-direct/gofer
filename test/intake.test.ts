@@ -159,6 +159,85 @@ describe('intake', () => {
   });
 });
 
+describe('relaying Crow\'s question and the member\'s reply (gofer#26)', () => {
+  const POST = '1764669700.000100';
+  const JOB = `slack-${PROC}-${POST}`;
+  const TASK_THREAD = '1764669000.000100';
+  const Q = 'I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them.';
+  const asked = () => {
+    const m = make();
+    m.waiter.watch(POST, { channel: OPS, thread: TASK_THREAD, member: MEMBER });
+    assert.equal(m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${GOFER_USER}> ${Q}`)), true);
+    return m;
+  };
+  const reply = (text: string, over: Record<string, unknown> = {}) => envelope(mention(text, { thread_ts: TASK_THREAD, ...over }));
+  const toCrow = (m: ReturnType<typeof make>) => m.slack.posts.filter((p) => p.channel === PROC);
+
+  it('passes the member\'s yes to Crow word for word in Crow\'s thread, starts no task, and follows Crow\'s answer to the new job', async () => {
+    const m = asked();
+    let late: string | null = null;
+    m.waiter.onLate(POST, (a) => { late = a.state; });
+    await m.intake.onEnvelope(reply('yes'));
+    assert.deepEqual(toCrow(m).map((p) => [p.thread_ts, p.text]), [[POST, `<@${CROW_USER}> yes`]]);
+    assert.equal(m.runs.length, 0);
+    assert.match(m.slack.texts(OPS).at(-1)!, /^Passed your reply to Crow, word for word: https:/);
+    const yesJob = `slack-${PROC}-${toCrow(m)[0]!.ts}`;
+    assert.equal(m.waiter.accept(crowAnswer(POST, [['job', yesJob], ['state', 'released'], ['amount', '2.5 tUSDC']])), true);
+    assert.equal(late, 'released');
+  });
+
+  it('passes "yes, but from Acme Data" on as written: Crow decides it is not consent, and Gofer relays Crow\'s answer', async () => {
+    const m = asked();
+    const said: string[] = [];
+    m.waiter.onLate(POST, (a) => said.push(`${a.state}: ${a.question ?? ''}`));
+    await m.intake.onEnvelope(reply('yes, but from Acme Data'));
+    assert.equal(toCrow(m).at(-1)!.text, `<@${CROW_USER}> yes, but from Acme Data`);
+    assert.equal(m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${GOFER_USER}> Not a yes, so nothing was bought. To buy squares from Crow's test seller, at most 3.00 tUSDC, reply with exactly "@Crow yes".`)), true);
+    assert.match(said.at(-1)!, /^needs_consent: Not a yes, so nothing was bought\./);
+  });
+
+  it('relays nothing from another member, nothing that fails the reply guard, and nothing after three replies', async () => {
+    const m = asked();
+    const cfg = config({ members: [MEMBER, 'U0OTHER0001'] });
+    const other = new Intake(cfg, m.slack, m.state, GOFER_USER, async (t) => rec(t.id), m.waiter, () => {});
+    await other.onEnvelope(envelope(mention('yes', { thread_ts: TASK_THREAD, user: 'U0OTHER0001' })));
+    assert.match(m.slack.texts(OPS).at(-1)!, /^Only <@U0EXAMPLE01>, who gave this task, can answer Crow's question\. Nothing was passed on\./);
+    for (const t of ['approve', 'yes and 5 tUSDC', 'yes <!channel>', 'yes, pay 0xdeadbeef']) {
+      await m.intake.onEnvelope(reply(t));
+      assert.match(m.slack.texts(OPS).at(-1)!, /^Not passed on to Crow: /, t);
+    }
+    assert.equal(toCrow(m).length, 0);
+    for (let i = 0; i < 3; i++) {
+      await m.intake.onEnvelope(reply('maybe later'));
+      m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${GOFER_USER}> Not a yes.`));
+    }
+    assert.equal(toCrow(m).length, 3);
+    await m.intake.onEnvelope(reply('yes'));
+    assert.equal(toCrow(m).length, 3);
+    assert.match(m.slack.texts(OPS).at(-1)!, /^Crow's question has had its replies\. Nothing was passed on/);
+    assert.equal(m.runs.length, 0);
+  });
+
+  it('relays nothing when no question is open in the thread: the mention is a task', async () => {
+    const m = make();
+    m.waiter.watch(POST, { channel: OPS, thread: TASK_THREAD, member: MEMBER });
+    await m.intake.onEnvelope(reply('yes'));
+    await m.intake.drained();
+    assert.equal(toCrow(m).length, 0);
+    assert.equal(m.runs.length, 1);
+  });
+
+  it('accepts a question only from Crow\'s bot, in the watched thread, for the watched job', () => {
+    const m = make();
+    m.waiter.watch(POST, { channel: OPS, thread: TASK_THREAD, member: MEMBER });
+    const q = crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${GOFER_USER}> ${Q}`);
+    assert.equal(m.waiter.accept({ ...q, bot_id: 'B0IMPOSTER' }), false);
+    assert.equal(m.waiter.accept({ ...q, bot_id: undefined, app_id: undefined }), false);
+    assert.equal(m.waiter.accept(crowAnswer(POST, [['job', 'slack-C0X-1.1'], ['state', 'needs_consent']], Q)), false);
+    assert.equal(m.waiter.questionIn(OPS, TASK_THREAD), null);
+  });
+});
+
 describe('Socket Mode and the lock', () => {
   it('acknowledges an envelope and hands it to intake', async () => {
     const s = await startStandIn({ botUserId: GOFER_USER, teamId: 'T0EXAMPLE01' });

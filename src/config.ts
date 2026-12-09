@@ -12,7 +12,6 @@ export interface BuyConfig {
   maxPerDay: number;
   waitSec: number;
   inPrivateRepoTasks: boolean;
-  catalogue: string;
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -132,7 +131,6 @@ export function parseConfig(raw: unknown): Config {
       maxPerDay: int(b.maxPerDay, 'buy.maxPerDay', 0, 1000),
       waitSec: int(b.waitSec, 'buy.waitSec', 10, 100),
       inPrivateRepoTasks: b.inPrivateRepoTasks === true,
-      catalogue: typeof b.catalogue === 'string' && b.catalogue.length <= 2000 && !/[<>`{}]/.test(b.catalogue) ? b.catalogue : fail('buy.catalogue must be plain text of 2,000 characters or fewer'),
     };
     if (opsChannels.includes(buy.channel)) fail('buy.channel must not be an ops channel');
   }

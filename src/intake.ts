@@ -1,4 +1,4 @@
-import type { BuyWaiter } from './buy.ts';
+import { checkReply, type BuyWaiter } from './buy.ts';
 import type { Config } from './config.ts';
 import type { Logger, State, UsageRecord } from './log.ts';
 import { say } from './say.ts';
@@ -70,6 +70,8 @@ export class Intake {
     const thread = String(e.thread_ts ?? e.ts);
     const command = /^(status|stop)[.!]?$/i.exec(text)?.[1]?.toLowerCase();
     if (command && e.thread_ts) return this.onCommand(command, e.channel, thread, user);
+    const question = e.thread_ts ? this.waiter?.questionIn(e.channel, thread) ?? null : null;
+    if (question) return this.onReply(question, e.channel, thread, user, text);
     if (text.length === 0) { await this.reply(e.channel, thread, say.empty); return; }
     if (text.length > this.c.limits.maxTaskChars) { await this.reply(e.channel, thread, say.tooLong(this.c.limits.maxTaskChars)); return; }
 
@@ -169,6 +171,20 @@ export class Intake {
     this.waiting.splice(this.waiting.indexOf(job), 1);
     this.saveOpen();
     await this.reply(channel, thread, say.stoppedWaiting(job.info.id));
+  }
+
+  private async onReply(q: { postTs: string; member: string; question: string }, channel: string, thread: string, user: string, text: string): Promise<void> {
+    const buy = this.c.buy;
+    if (!buy || !this.waiter) return;
+    if (user !== q.member) { await this.reply(channel, thread, `Only <@${q.member}>, who gave this task, can answer Crow's question. Nothing was passed on.`); return; }
+    const refused = checkReply(buy, text);
+    if (refused) { await this.reply(channel, thread, `Not passed on to Crow: ${refused}. Reply with "@Gofer" and a short plain answer, such as "@Gofer yes".`); return; }
+    if (!this.waiter.relaying(q.postTs)) { await this.reply(channel, thread, 'Crow\'s question has had its replies. Nothing was passed on; give a new task to ask Crow again.'); return; }
+    const ts = await this.slack.post({ channel: buy.channel, thread_ts: q.postTs, text: `<@${buy.crowBotUserId}> ${text.trim()}` });
+    this.waiter.relayedAs(q.postTs, ts);
+    this.log('buy.relayed', { channel, thread, ts });
+    const link = await this.slack.permalink(buy.channel, ts).catch(() => null);
+    await this.reply(channel, thread, `Passed your reply to Crow, word for word${link ? `: ${link}` : ''}. Crow's answer follows here.`);
   }
 
   private leftTodayCents(): number {

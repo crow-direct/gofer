@@ -33,7 +33,8 @@ function args(argv: string[]) {
   const command = argv[0] ?? '';
   const at = argv.indexOf('--config');
   const config = at >= 0 ? argv[at + 1] ?? '' : join(homedir(), 'gofer', 'config.json');
-  return { command, config };
+  const ask = argv.indexOf('--ask');
+  return { command, config, ask: ask >= 0 ? argv[ask + 1] ?? '' : '' };
 }
 
 function setup(configPath: string) {
@@ -112,13 +113,14 @@ async function check(configPath: string): Promise<void> {
   console.log(`Secrets: the four GOFER_ values are present (values not shown). Buy tool: ${config.buy ? `on, channel ${config.buy.channel}` : 'off'}.`);
 }
 
-async function pair(configPath: string): Promise<void> {
+async function pair(configPath: string, ask: string): Promise<void> {
   const { config, slack } = setup(configPath);
   if (!config.buy) throw new Error('the config has no buy section');
+  if (!/^[a-z][a-z ]{1,30}$/i.test(ask)) throw new Error('pair needs --ask "<words>": a thread command from Crow\'s README that buys nothing, such as its status command');
   const buy = config.buy;
   const me = await slack.authTest();
   const stop = new AbortController();
-  const ts = await slack.post({ channel: buy.channel, text: 'Gofer pairing check: one status request follows in this thread. Nothing is bought.' });
+  const ts = await slack.post({ channel: buy.channel, text: 'Gofer pairing check: one thread command follows. Nothing is bought.' });
   const done = new Promise<void>((ok) => {
     const t = setTimeout(() => { console.log('No answer from Crow within 60 s. Check that Crow lists Gofer\'s bot ID in requesters and that both apps are in the channel.'); ok(); }, 60_000);
     void runSocket(slack, async (env) => {
@@ -131,7 +133,7 @@ async function pair(configPath: string): Promise<void> {
     }, { signal: stop.signal });
   });
   await new Promise((r) => setTimeout(r, 2000));
-  await slack.post({ channel: buy.channel, thread_ts: ts, text: `<@${buy.crowBotUserId}> status` });
+  await slack.post({ channel: buy.channel, thread_ts: ts, text: `<@${buy.crowBotUserId}> ${ask}` });
   await done;
   stop.abort();
 }
@@ -158,8 +160,8 @@ async function run(configPath: string): Promise<void> {
 const isMain = import.meta.url === `file://${process.argv[1]}`;
 if (isMain) {
   const a = args(process.argv.slice(2));
-  const go = a.command === 'run' ? run : a.command === 'check' ? check : a.command === 'pair' ? pair : a.command === 'mirror' ? mirror : null;
-  if (!go) { console.error('Usage: node src/main.ts run|check|pair|mirror --config <path>'); process.exit(2); }
+  const go = a.command === 'run' ? run : a.command === 'check' ? check : a.command === 'pair' ? (p: string) => pair(p, a.ask) : a.command === 'mirror' ? mirror : null;
+  if (!go) { console.error('Usage: node src/main.ts run|check|pair|mirror --config <path> [--ask "<words>" for pair]'); process.exit(2); }
   go(a.config).catch((e: Error) => { console.error(e.message); process.exit(1); });
 }
 

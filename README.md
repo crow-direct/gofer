@@ -9,7 +9,9 @@ Gofer is a separate bot and app from Crow (Rafa, 2026-12-02). The only link betw
 ## What it can and cannot do
 
 - **Each task gets** a fresh git worktree of the base branch, made from a warm mirror of the repository that Gofer fetches before every task (`~/gofer/mirrors/`). The mirror sits outside anything the model can write. Measured on `crow`: 0.8 s per task, against 2.4 s and 56 MB for a fresh shallow clone.
-- **The model gets** five file tools inside that worktree (Read, Glob, Grep, Edit, Write) and three of Gofer's own: `repo_diff`, `open_pr` and `ask_crow_to_buy`.
+- **The model gets** five file tools inside that worktree (Read, Glob, Grep, Edit, Write) and four of Gofer's own: `repo_diff`, `open_pr`, `read_repo_file` and `ask_crow_to_buy`.
+- **Reading other repositories.** `read_repo_file` reads one file, read-only, from the base branch of a configured repository, under the same rules as Read: no key or environment files, no `.git`. A task on a public repository never reads a private one.
+- **Buying.** Gofer is a general agent: it holds no list of what Crow buys, from whom, or how Crow wants to be asked. The model reads Crow's own docs (`apps/slack-app/README.md` in `crow`) and passes the member's request on. Crow's rules choose the seller. When Crow asks a question, such as whether to buy from its approved seller instead of the one named, Gofer shows it in the task's thread. It passes the reply of the member who gave the task back to Crow word for word, at most 3 replies per question. The model never answers Crow itself.
 - **Repositories:** `crow` and `crow-ops-private` only, owned by `rafaeldavid` or, after the move into the organization, `crow-direct` (T-705). The config parser refuses any other repository, Gofer's own included, so `deploy.sh` and the installer refuse such a config before it reaches the server. Installation and pull request addresses match under either owner, since GitHub answers with the new full name after the transfer. `check` names any other repository the App's installation reaches.
 - **The model never gets** a shell, a network tool, a secret, or a way to merge, deploy or change settings. No tool takes a repository, branch, channel, URL or recipient: the host fixes those.
 - **Only listed members start tasks.** A bot never does, even one that carries a member's user ID.
@@ -20,7 +22,7 @@ Gofer is a separate bot and app from Crow (Rafa, 2026-12-02). The only link betw
 - **Pull request text** is decoded and stripped of images, HTML, outside links and invisible characters. Mentions get a full-width at sign, so they ping nobody, and closing keywords cannot close an issue. The title must be plain ASCII and name no issue or person.
 - **Models.** A member picks the task's model with a first line such as `model: fable`. Only aliases in the config run, each mapped to a pinned model ID with its own cost limit: `sonnet` (the default) 2.00 USD, `opus` 4.00 USD, `fable` 8.00 USD per task. A task starts only when the day's limit (20.00 USD) still covers its model's whole limit. The init check compares the model exactly, and a model switch mid-run stops the task.
 - **Workers.** `opus` and `fable` may hand reading steps to a read-only worker on `claude-sonnet-5-5`, at most 6 per task. Workers can only read, under the same path rules. They stay off (`workersEnabled: false`) until a live run shows a guard denial carrying a worker's `agent_id`, and a task stopping at its cost limit while a worker runs. Workers at other providers come later.
-- **Limits per task:** 40 turns, the model's cost limit, 20 min. 1 purchase request per task, 5 per day, at most 3.00 tUSDC each. All are in the config.
+- **Limits per task:** 40 turns, the model's cost limit, 20 min. 1 purchase request per task, 5 per day, at most 3.00 tUSDC each: a request must name its most in tUSDC, and every tUSDC amount in it must be within the limit. A request and a relayed reply carry no time, markup, mention, other currency or control word (approve, skip, pay, limits and the like). All limits are in the config.
 
 ## Commands
 
@@ -31,10 +33,10 @@ env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/gofer/gofer.env" "$HOME/
 ```
 
 - `check` prints the workspace, Gofer's bot user and bot ID, the GitHub App's installation and repositories, and whether each secret is present. It prints no secret.
-- `pair` posts one line in `#procurement` and `@Crow status` in its thread, then prints Crow's `user`, `bot_id` and `app_id`. Put the `bot_id` in `buy.crowBotId`.
+- `pair --ask "<words>"` posts one line in `#procurement` and, in its thread, a mention of Crow with those words: a thread command from Crow's README that buys nothing, such as its status command. It then prints Crow's `user`, `bot_id` and `app_id`. Put the `bot_id` in `buy.crowBotId`.
 - `run` starts Gofer. One instance only: a lock file refuses a second.
 
-In Slack, in a task's thread: `@Gofer status` and `@Gofer stop`. Header lines, in either order, pick a repository and a model from the config: `repo: <name>` and `model: <alias>`.
+In Slack, in a task's thread: `@Gofer status` and `@Gofer stop`. While Crow's question is open there, `@Gofer <reply>` from the member who gave the task goes to Crow. Header lines, in either order, pick a repository and a model from the config: `repo: <name>` and `model: <alias>`.
 
 ## Setup, in order
 
@@ -91,7 +93,7 @@ Gofer's always-on home is a small server of its own, apart from the procurement 
 | `src/task.ts` | One task: clone, `query()`, reports, the usage record |
 | `src/agent.ts` | The SDK options, the system prompt, the init check |
 | `src/guard.ts` | The `PreToolUse` hook |
-| `src/tools.ts` | `repo_diff`, `open_pr`, `ask_crow_to_buy`, the pull request body |
+| `src/tools.ts` | `repo_diff`, `open_pr`, `read_repo_file`, `ask_crow_to_buy`, the pull request body |
 | `src/gate.ts` | The diff gate |
 | `src/git.ts` | Hardened git, with the git folder outside the clone |
 | `src/github.ts` | App and installation tokens, the route list |
