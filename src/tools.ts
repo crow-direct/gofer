@@ -247,14 +247,14 @@ function buyTool(ctx: ToolContext, buy: BuyConfig, waiter: BuyWaiter) {
 }
 
 function askTool(ctx: ToolContext, buy: BuyConfig, waiter: BuyWaiter) {
-  return tool('ask_crow', 'Ask Crow, the company\'s purchasing and vault agent, for one thing other than a purchase, in plain words, in one line, without mentioning Crow. Read how Crow wants to be asked in Crow\'s own docs first (read_repo_file). Crow decides and acts; a vault change needs the owner\'s approval, which Crow asks for. Purchases go through ask_crow_to_buy. Asks and purchases share the task\'s and the day\'s request counts.', {
+  return tool('ask_crow', 'Ask Crow, the company\'s purchasing and vault agent, for one thing other than a purchase, in plain words, in one line, without mentioning Crow. Read how Crow wants to be asked in Crow\'s own docs first (read_repo_file). Crow decides and acts; a vault change needs the owner\'s approval, which Crow asks for. Purchases go through ask_crow_to_buy. At most a set number of asks a day.', {
     request: z.string().min(3).max(300),
   }, async (a) => {
     if (!ctx.config.members.includes(ctx.task.member)) return reply({ error: 'the task was not started by a listed member' }, true);
     if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was asked.' }, true);
-    const refusal = checkAsk(buy, a.request, ctx.state.purchases(ctx.task.id));
+    const refusal = checkAsk(buy, a.request, ctx.state.asksToday());
     if (refusal) return reply({ error: `Refused: ${refusal}. Nothing was asked.` }, true);
-    ctx.state.countPurchase(ctx.task.id);
+    ctx.state.countAsk();
     const request = a.request.trim().replace(/[.\s]+$/, '');
     const ts = await ctx.slack.post({ channel: buy.channel, text: `<@${buy.crowBotUserId}> ${request}. Ref ${ctx.task.id}.` });
     waiter.watch(ts, undefined, { kind: 'ask' });

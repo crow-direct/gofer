@@ -15,6 +15,7 @@ export interface BuyConfig {
   deliveryToPr: boolean;
   maxDeliveryBytes: number;
   askCrow: boolean;
+  maxAsksPerDay: number;
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -137,6 +138,7 @@ export function parseConfig(raw: unknown): Config {
       deliveryToPr: b.deliveryToPr === true,
       maxDeliveryBytes: b.maxDeliveryBytes === undefined ? 2_000_000 : int(b.maxDeliveryBytes, 'buy.maxDeliveryBytes', 1, 5_000_000),
       askCrow: b.askCrow === true,
+      maxAsksPerDay: b.maxAsksPerDay === undefined ? 5 : int(b.maxAsksPerDay, 'buy.maxAsksPerDay', 0, 1000),
     };
     if (opsChannels.includes(buy.channel)) fail('buy.channel must not be an ops channel');
   }

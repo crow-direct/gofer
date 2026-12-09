@@ -35,7 +35,8 @@
     "inPrivateRepoTasks": false,
     "deliveryToPr": true,
     "maxDeliveryBytes": 2000000,
-    "askCrow": true
+    "askCrow": true,
+    "maxAsksPerDay": 5
   },
   "models": {
     "sonnet": {

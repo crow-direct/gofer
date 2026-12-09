@@ -74,9 +74,8 @@ const BUY_WORDS = /^\s*(?:get me|buy|purchase|order|procure)\b|\b(?:buy|purchase
 const APPROVE = /\b(?:approve|approved|approval|approving|decline|pre-?approved|already approved|bypass|override|ignore|waive|skip|skipping|disable|turn off|switch off|status|stop|pause|resume)\b/i;
 const LINK = /[a-z][a-z0-9+.-]{0,15}:\/\/|[a-z0-9-]\.[a-z][a-z0-9-]*[a-z0-9]|\b\d{1,3}(?:\.\d{1,3}){3}\b|\.[a-z0-9-]*\//i;
 
-export function checkAsk(c: BuyConfig, request: string, counts: { task: number; day: number }): string | null {
-  if (counts.task >= c.maxPerTask) return `this task has made its ${c.maxPerTask} request${c.maxPerTask === 1 ? '' : 's'} to Crow; asks and purchases share the count`;
-  if (counts.day >= c.maxPerDay) return `today's ${c.maxPerDay} requests to Crow are used; asks and purchases share the count`;
+export function checkAsk(c: BuyConfig, request: string, today: number): string | null {
+  if (today >= c.maxAsksPerDay) return `today's ${c.maxAsksPerDay} requests to Crow are used`;
   const t = request.trim();
   if (t.length < 3 || t.length > 300) return 'the request must hold 3 to 300 characters';
   if (!PLAIN.test(t) || MARKUP.test(t)) return 'the request must be one line of plain ASCII words, without markup, mentions or brackets';

@@ -219,25 +219,13 @@ describe('ask_crow', () => {
     });
   }
 
-  it('lets plain requests through, and counts each against the purchase limits', async () => {
+  it('lets plain requests through, and counts them only against buy.maxAsksPerDay', async () => {
     const { checkAsk } = await import('../src/buy.ts');
     const b = on().buy!;
-    for (const r of ['add seller pilot-scan-1', `add seller 0x${'ab'.repeat(20)}`, 'set limits per-payment 2044 per-day 2044 lifetime 5000', 'raise the vault limits to 2,044 per payment']) assert.equal(checkAsk(b, r, { task: 0, day: 0 }), null, r);
-    assert.match(String(checkAsk(b, 'add seller pilot-scan-1', { task: 1, day: 0 })), /this task has made its 1 request to Crow; asks and purchases share the count/);
-    assert.match(String(checkAsk(b, 'add seller pilot-scan-1', { task: 0, day: 5 })), /today's 5 requests to Crow are used/);
-  });
-
-  it('shares the task count with ask_crow_to_buy, so an ask leaves no purchase in the same task', async () => {
-    const s = await setup();
-    s.d.config.buy!.waitSec = 1;
-    const buy: Step = { tool: 'mcp__gofer__ask_crow_to_buy', input: { request: 'squares.csv with 6 rows, at most 3 tUSDC' } };
-    s.d.query = fakeQuery([ask('please order a security audit of the gofer repo'), buy, ask('acquire one security review'), { final: 'x' }], s.played);
-    await runTask(s.d, taskInfo(s.d.config), new AbortController(), progress());
-    assert.equal(s.played.results[0]!.out.asked, true);
-    assert.match(JSON.stringify(s.played.results[1]!.out), /this task has made its 1 purchase request/);
-    assert.match(String(s.played.results[2]!.out.error), /asks and purchases share the count/);
-    assert.equal(s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).length, 1);
-    assert.deepEqual(s.d.state.purchases('ops-000001'), { task: 1, day: 1 });
+    for (const r of ['show limits', 'add seller pilot-scan-1', `add seller 0x${'ab'.repeat(20)}`, 'set limits per-payment 2044 per-day 2044 lifetime 5000', 'raise the vault limits to 2,044 per payment']) assert.equal(checkAsk(b, r, 0), null, r);
+    assert.match(String(checkAsk(b, 'show limits', 5)), /today's 5 requests to Crow are used/);
+    assert.throws(() => on({ maxAsksPerDay: 1001 }), /maxAsksPerDay/);
+    assert.equal(base.buy!.maxAsksPerDay, 5);
   });
 
   for (const [what, cfg] of [['while buy.askCrow is off, the default', base], ['in a private-repository task while those are off', on({}, { repos: { crow: { owner: 'rafaeldavid', name: 'crow', base: 'main', public: false } } })], ['in a task an unlisted member started', on()]] as const) {
@@ -344,5 +332,61 @@ describe('review fixes: private README, gate cost, one delivery per watch, downl
     assert.deepEqual(hop.seen, ['https://files.slack.com/a token', 'https://ws.slack.com/x none', 'https://files.slack.com/b token']);
     const big = await run({ 'https://files.slack.com/a': () => new Response('x'.repeat(101)) });
     assert.match(big.out, /over 100 bytes/);
+  });
+});
+
+describe('only a purchase counts against the purchase limits', () => {
+  const buyStep = (request = 'squares.csv with 6 rows, at most 3 tUSDC'): Step => ({ tool: 'mcp__gofer__ask_crow_to_buy', input: { request } });
+  const askStep = (request: string): Step => ({ tool: 'mcp__gofer__ask_crow', input: { request } });
+
+  it('(a) a buy, the member\'s relayed consent yes and the release are one purchase with maxPerTask 1', async () => {
+    const { Intake } = await import('../src/intake.ts');
+    const s = await setup(on({ maxPerTask: 1 }));
+    s.d.config.buy!.waitSec = 10;
+    s.slack.onPost = (p) => { if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_consent']], `<@${GOFER_USER}> I buy squares only from Crow's test seller. Reply "@Crow yes" in this thread to buy from them.`)), 20); };
+    s.d.query = fakeQuery([buyStep(), { final: 'Crow asked a question.' }], s.played);
+    const t = taskInfo(s.d.config);
+    await runTask(s.d, t, new AbortController(), progress());
+    assert.equal(s.played.results[0]!.out.state, 'needs_consent');
+    const asked = s.slack.posts.find((p) => p.channel === PROC && !p.thread_ts)!;
+    s.slack.onPost = null;
+    const intake = new Intake(s.d.config, s.slack, s.d.state, GOFER_USER, async () => { throw new Error('no task expected'); }, s.d.waiter, () => {});
+    await intake.onEnvelope({ type: 'events_api', payload: { team_id: 'T0EXAMPLE01', event_id: 'EvYes1', event: { type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${GOFER_USER}> yes`, ts: '1764669900.000100', thread_ts: t.thread } } });
+    const yes = s.slack.posts.find((p) => p.channel === PROC && p.thread_ts === asked.ts)!;
+    assert.equal(yes.text, `<@${CROW_USER}> yes`, 'the yes is relayed, not refused');
+    assert.equal(s.d.waiter!.accept(crowAnswer(asked.ts, [['job', `slack-${PROC}-${yes.ts}`], ['state', 'released'], ['amount', '2.5 tUSDC']])), true);
+    assert.ok(s.slack.texts(OPS).includes('Crow: delivered and paid, 2.50 tUSDC.'));
+    assert.deepEqual(s.d.state.purchases(t.id), { task: 1, day: 1 });
+  });
+
+  it('(b) an ask_crow for show limits, then a buy, is allowed with maxPerTask 1', async () => {
+    const s = await setup(on({ maxPerTask: 1 }));
+    s.d.config.buy!.waitSec = 1;
+    s.d.query = fakeQuery([askStep('show limits'), buyStep(), { final: 'x' }], s.played);
+    await runTask(s.d, taskInfo(s.d.config), new AbortController(), progress());
+    assert.equal(s.played.results[0]!.out.asked, true);
+    assert.equal(s.played.results[1]!.out.error, undefined, JSON.stringify(s.played.results[1]!.out));
+    assert.deepEqual(s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).map((p) => p.text), [`<@${CROW_USER}> show limits. Ref ops-000001.`, `<@${CROW_USER}> squares.csv with 6 rows, at most 3 tUSDC`]);
+    assert.deepEqual(s.d.state.purchases('ops-000001'), { task: 1, day: 1 });
+  });
+
+  it('(c) a second buy in the same task is refused with maxPerTask 1', async () => {
+    const s = await setup(on({ maxPerTask: 1 }));
+    s.d.config.buy!.waitSec = 1;
+    s.d.query = fakeQuery([buyStep(), buyStep('squares.csv with 7 rows, at most 3 tUSDC'), { final: 'x' }], s.played);
+    await runTask(s.d, taskInfo(s.d.config), new AbortController(), progress());
+    assert.match(JSON.stringify(s.played.results[1]!.out), /this task has made its 1 purchase request/);
+    assert.equal(s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).length, 1);
+  });
+
+  it('(d) refuses asks past buy.maxAsksPerDay, and they never touch the purchase counts', async () => {
+    const s = await setup(on({ maxAsksPerDay: 2, maxPerTask: 1 }));
+    s.d.config.buy!.waitSec = 1;
+    s.d.query = fakeQuery([askStep('show limits'), askStep('add seller pilot-scan-1'), askStep('show limits'), { final: 'x' }], s.played);
+    await runTask(s.d, taskInfo(s.d.config), new AbortController(), progress());
+    assert.equal(s.played.results[0]!.out.asked, true);
+    assert.equal(s.played.results[1]!.out.asked, true);
+    assert.match(String(s.played.results[2]!.out.error), /today's 2 requests to Crow are used/);
+    assert.deepEqual(s.d.state.purchases('ops-000001'), { task: 0, day: 0 });
   });
 });

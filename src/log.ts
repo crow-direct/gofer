@@ -102,6 +102,15 @@ export class State {
     p.tasks[task] = (p.tasks[task] ?? 0) + 1;
     this.write('purchases.json', p);
   }
+
+  asksToday(): number {
+    const v = this.read<{ day: string; count: number }>('asks.json', { day: '', count: 0 });
+    return v.day === today(this.now()) ? v.count : 0;
+  }
+
+  countAsk(): void {
+    this.write('asks.json', { day: today(this.now()), count: this.asksToday() + 1 });
+  }
 }
 
 export function takeLock(dir: string): () => void {
