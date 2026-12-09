@@ -11,6 +11,7 @@ import type { Logger, State, UsageRecord } from './log.ts';
 import { fromModel, hhmm, minSec, thousands, units, usd, usdMicro } from './say.ts';
 import type { Slack } from './slack.ts';
 import { buildServer, type TaskInfo } from './tools.ts';
+import { deliverToPr, deliveryLine } from './deliver.ts';
 
 export type QueryFn = (p: { prompt: string; options: Options }) => Query | AsyncIterable<SDKMessage>;
 
@@ -85,18 +86,23 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
       onPrFailed: (why) => { prFailed = why; },
       onPr: (p) => { pr = { number: p.number, url: p.url, draft: p.draft, files: p.gate.paths.length, added: p.gate.added, removed: p.gate.removed }; },
       onBuy: (asked, a) => void post(`Asked Crow, at most ${asked.amount} ${c.buy!.token.symbol}: "${fromModel(asked.text.replace(/^<@[A-Z0-9]+> /, '').replace(/\n/g, ' / '), c.linkAllowlist, 300)}" Thread: ${asked.link ?? `<#${c.buy!.channel}>`}. ${buyLine(a.state, a.amountBaseUnits, c, a.question, t.member)}`),
-      onLateBuy: (a) => void post(buyLine(a.state, a.amountBaseUnits, c, a.question, t.member)),
+      onLateBuy: (a) => void post(a.state === 'answered' ? `Crow answered in the thread: ${a.thread ?? `<#${c.buy!.channel}>`}.` : buyLine(a.state, a.amountBaseUnits, c, a.question, t.member)),
+      onAsk: (request, link, state) => void post(`Asked Crow: ${fromModel(request, c.linkAllowlist, 300)}. Thread: ${link ?? `<#${c.buy!.channel}>`}. ${state === 'answered' ? 'Crow answered in the thread.' : 'No answer yet; it will follow here.'}`),
+      onDelivered: (x, link) => void deliverToPr(d, t, x, link)
+        .catch((e) => ({ failed: fromModel((e as Error).message, c.linkAllowlist, 200) }))
+        .then((o) => { const line = deliveryLine(o); if (line) return post(line); }),
     });
     const workers = c.workersEnabled ? Object.fromEntries(t.model.workers.map((w) => [w, c.workers[w]!])) : {};
     workerNames = Object.keys(workers);
     const hook = guard({ worktree: paths.workTree, maintainers, tools: [...FILE_TOOLS, ...names], workers: workerNames, agentCalls: { n: 0 }, maxAgentCalls: 6 },
       (tool, why, agentId) => d.log('guard.denied', { task: t.id, tool, why, ...(agentId ? { agentId } : {}) }));
     const buying = names.includes('mcp__gofer__ask_crow_to_buy');
+    const asking = names.includes('mcp__gofer__ask_crow');
     const configured = [...Object.values(c.models).map((m) => m.id), ...Object.values(c.workers).map((w) => w.id)];
     const pinOf = (family: string) => configured.find((id) => id.startsWith(`claude-${family}-`)) ?? t.model.id;
     const options = buildOptions({
       worktree: paths.workTree, limits: c.limits, model: t.model, workers, pins: { sonnet: pinOf('sonnet'), opus: pinOf('opus'), haiku: pinOf('haiku'), fable: pinOf('fable') },
-      anthropicKey: d.anthropicKey, proxy: d.proxy, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, buying,
+      anthropicKey: d.anthropicKey, proxy: d.proxy, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, buying, asking,
       onSwitch: (from, to) => { progress.reason = `switch: the SDK switched the model from ${from} to ${to}`; d.log('model.switched', { task: t.id, from, to }); },
     });
     if (abort.signal.aborted) throw new Error('stopped before the model started');

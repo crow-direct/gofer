@@ -11,7 +11,7 @@ import { parseConfig, type Config } from '../src/config.ts';
 import { writeAskpass, type GitEnv } from '../src/git.ts';
 import { GitHub } from '../src/github.ts';
 import { State } from '../src/log.ts';
-import type { Slack } from '../src/slack.ts';
+import type { Slack, SlackFile } from '../src/slack.ts';
 import type { Deps } from '../src/task.ts';
 import { toolDefs } from '../src/tools.ts';
 
@@ -61,6 +61,16 @@ export class FakeSlack implements Slack {
   async post(m: { channel: string; text: string; thread_ts?: string }) { const ts = `${this.n++}.000100`; const p = { ...m, ts }; this.posts.push(p); this.onPost?.(p); return ts; }
   async ephemeral(m: { channel: string; user: string; text: string }) { this.ephemerals.push(m); }
   async permalink(channel: string, ts: string) { return `https://example.slack.com/archives/${channel}/p${ts.replace('.', '')}`; }
+  files = new Map<string, { info: SlackFile; bytes: Buffer }>();
+  downloads: string[] = [];
+  async fileInfo(id: string) { const f = this.files.get(id); if (!f) throw new Error('Slack files.info answered file_not_found'); return f.info; }
+  async download(url: string, maxBytes: number) {
+    this.downloads.push(url);
+    const f = [...this.files.values()].find((x) => x.info.url === url);
+    if (!f) throw new Error('Slack file download answered HTTP 404');
+    if (f.bytes.length > maxBytes) throw new Error(`Slack file download answered a file over ${maxBytes} bytes`);
+    return f.bytes;
+  }
   texts(channel?: string) { return this.posts.filter((p) => !channel || p.channel === channel).map((p) => p.text); }
 }
 

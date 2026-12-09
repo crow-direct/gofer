@@ -4,7 +4,7 @@ import type { HookCallback, HookJSONOutput } from '@anthropic-ai/claude-agent-sd
 
 export const FILE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'] as const;
 export const READ_TOOLS = ['Read', 'Glob', 'Grep'] as const;
-export const OWN_TOOLS = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr', 'mcp__gofer__read_repo_file', 'mcp__gofer__ask_crow_to_buy'] as const;
+export const OWN_TOOLS = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr', 'mcp__gofer__read_repo_file', 'mcp__gofer__ask_crow_to_buy', 'mcp__gofer__ask_crow'] as const;
 
 export const ALWAYS_MAINTAINERS = ['/.github/', '.claude/', 'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'GEMINI.md', '.mcp.json', '.cursor/', '.cursorrules', '.windsurfrules', 'copilot-instructions.md', '.gitmodules', '.gitattributes', 'CODEOWNERS'];
 

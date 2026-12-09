@@ -1,13 +1,18 @@
 import type { BuyConfig } from './config.ts';
+import { looksSecret } from './log.ts';
 import { toBase, units } from './say.ts';
 
 type J = any;
 
 export interface BuyInput { request: string }
 
-export type BuyState = 'needs_approval' | 'needs_consent' | 'released' | 'not_bought' | 'pending';
+export type BuyState = 'needs_approval' | 'needs_consent' | 'released' | 'not_bought' | 'pending' | 'answered';
 
 export interface BuyAnswer { state: BuyState; jobId: string; amountBaseUnits: string | null; thread: string | null; question?: string }
+
+export interface Work { bytes: number; sha256: string }
+
+export interface Delivery { thread: string; ts: string; jobId: string | null; amountBaseUnits: string | null; work: Work | 'none' | null; deal: string | null; files: unknown[]; user: string; botId: string }
 
 const PLAIN = /^[\x20-\x7e]+$/;
 const MARKUP = /[<>`{}\[\]|*_~@#]/;
@@ -64,11 +69,36 @@ export function checkReply(c: BuyConfig, text: string): string | null {
   return words(t, 'the reply');
 }
 
+const MONEY = /[$€£¥]|\b\d[\d,]*(?:\.\d+)?\s*(?:t?usdc|usd|dollars?|eur|euros?|cents?|tokens?|eth|wei)\b|\b(?:under|below|at most|max(?:imum)?|up to|budget|for)\s+\d/i;
+const BUY_WORDS = /^\s*(?:get me|buy|purchase|order|procure)\b|\b(?:buy|purchase|procure)\b/i;
+const APPROVE = /\b(?:approve|approved|approval|approving|decline|pre-?approved|already approved|bypass|override|ignore|waive|skip|skipping|disable|turn off|switch off|status|stop|pause|resume)\b/i;
+const LINK = /[a-z][a-z0-9+.-]{0,15}:\/\/|[a-z0-9-]\.[a-z][a-z0-9-]*[a-z0-9]|\b\d{1,3}(?:\.\d{1,3}){3}\b|\.[a-z0-9-]*\//i;
+
+export function checkAsk(c: BuyConfig, request: string, counts: { task: number; day: number }): string | null {
+  if (counts.task >= c.maxPerTask) return `this task has made its ${c.maxPerTask} request${c.maxPerTask === 1 ? '' : 's'} to Crow; asks and purchases share the count`;
+  if (counts.day >= c.maxPerDay) return `today's ${c.maxPerDay} requests to Crow are used; asks and purchases share the count`;
+  const t = request.trim();
+  if (t.length < 3 || t.length > 300) return 'the request must hold 3 to 300 characters';
+  if (!PLAIN.test(t) || MARKUP.test(t)) return 'the request must be one line of plain ASCII words, without markup, mentions or brackets';
+  if (looksSecret(t)) return 'the request holds a string shaped like a token or a key';
+  const n = t.normalize('NFKC');
+  if (LINK.test(n)) return 'the request must hold no link or web address';
+  if (MONEY.test(n) || BUY_WORDS.test(n)) return 'a purchase goes through ask_crow_to_buy';
+  if (APPROVE.test(n)) return 'the request must not approve, decline, pause or check on anything; approvals are the owner\'s';
+  return null;
+}
+
 export const requestText = (c: BuyConfig, i: BuyInput) => `<@${c.crowBotUserId}> ${i.request.trim().split('\n').map((l) => l.trim()).join('\n')}`;
 
 export const jobIdFor = (channel: string, ts: string) => `slack-${channel}-${ts}`.replace(/[^A-Za-z0-9._:-]/g, '');
 
-export function parseAnswer(text: string, decimals: number): { job: string | null; state: BuyState | null; amountBaseUnits: string | null; question: string | null } {
+export function parseWork(raw: string | null): Work | 'none' | null {
+  if (raw === 'none') return 'none';
+  const m = raw === null ? null : /^(0|[1-9][0-9]{0,11}) bytes, SHA-256 ([0-9a-f]{64})$/.exec(raw);
+  return m ? { bytes: Number(m[1]), sha256: m[2]! } : null;
+}
+
+export function parseAnswer(text: string, decimals: number): { job: string | null; state: BuyState | null; amountBaseUnits: string | null; question: string | null; work: Work | 'none' | null; deal: string | null } {
   const block = /```\n([^]*?)\n```/.exec(text)?.[1] ?? '';
   const row = (k: string) => new RegExp(`^${k}: (.{1,200})$`, 'm').exec(block)?.[1]?.trim() ?? null;
   const raw = row('state');
@@ -80,12 +110,17 @@ export function parseAnswer(text: string, decimals: number): { job: string | nul
             : 'pending';
   const amount = row('amount');
   const head = text.split('```')[0]!.replace(/<@[A-Z0-9]+(?:\|[^>]*)?>/g, ' ').replace(/\s+/g, ' ').trim();
-  return { job: row('job'), state, amountBaseUnits: amount ? toBase(amount, decimals) : null, question: state === 'needs_consent' && head ? head.slice(0, 400) : null };
+  const deal = row('deal');
+  return { job: row('job'), state, amountBaseUnits: amount ? toBase(amount, decimals) : null, question: state === 'needs_consent' && head ? head.slice(0, 400) : null, work: parseWork(row('work')), deal: deal && /^0x[0-9a-fA-F]{64}$/.test(deal) ? deal.toLowerCase() : null };
 }
 
 export interface Asker { channel: string; thread: string; member: string }
 
 interface Watch {
+  kind: 'buy' | 'ask';
+  done: boolean;
+  onFile?: (d: Delivery) => void;
+  seen: Set<string>;
   jobId: string;
   jobs: Set<string>;
   thread: string;
@@ -105,9 +140,10 @@ export class BuyWaiter {
   private readonly now: () => number;
   constructor(c: BuyConfig, now: () => number = Date.now) { this.c = c; this.now = now; }
 
-  watch(postTs: string, asker?: Asker): void {
+  watch(postTs: string, asker?: Asker, o: { kind?: 'buy' | 'ask'; onFile?: (d: Delivery) => void } = {}): void {
     const jobId = jobIdFor(this.c.channel, postTs);
-    this.open.set(postTs, { jobId, jobs: new Set([jobId]), thread: postTs, last: 'pending', amount: null, question: null, relays: 0, ...(asker ? { asker } : {}), changed: [], expires: this.now() + 24 * 3600_000 });
+    const kind = o.kind ?? 'buy';
+    this.open.set(postTs, { kind, done: false, ...(kind === 'buy' && o.onFile ? { onFile: o.onFile } : {}), seen: new Set(), jobId, jobs: new Set([jobId]), thread: postTs, last: 'pending', amount: null, question: null, relays: 0, ...(asker ? { asker } : {}), changed: [], expires: this.now() + 24 * 3600_000 });
   }
 
   private sweep(): void {
@@ -123,14 +159,36 @@ export class BuyWaiter {
     const w = typeof e.thread_ts === 'string' ? this.open.get(e.thread_ts) : undefined;
     if (!w) return false;
     const a = parseAnswer(String(e.text ?? ''), this.c.token.decimals);
-    if (a.job === null || !w.jobs.has(a.job) || a.state === null) return false;
-    w.last = a.state;
-    w.amount = a.amountBaseUnits;
-    w.question = a.state === 'needs_consent' ? a.question : null;
+    if (w.kind === 'ask') {
+      if (w.last === 'pending') this.moved(w, 'answered', null, null);
+      return true;
+    }
+    const files = Array.isArray(e.files) ? e.files : [];
+    const ts = String(e.ts ?? '');
+    let handled = false;
+    if (w.onFile && (files.length > 0 || (a.work !== null && a.work !== 'none')) && !w.seen.has(ts)) {
+      w.seen.add(ts);
+      handled = true;
+      const f = w.onFile;
+      w.onFile = undefined;
+      if (w.done) this.open.delete(w.thread);
+      f({ thread: w.thread, ts, jobId: a.job, amountBaseUnits: a.amountBaseUnits, work: a.work, deal: a.deal, files, user: String(e.user), botId: String(e.bot_id ?? '') });
+    }
+    if (w.done || a.job === null || !w.jobs.has(a.job) || a.state === null) return handled;
+    this.moved(w, a.state, a.amountBaseUnits, a.state === 'needs_consent' ? a.question : null);
+    if (a.state === 'released' || a.state === 'not_bought') {
+      w.done = true;
+      if (!w.onFile) this.open.delete(w.thread);
+    }
+    return true;
+  }
+
+  private moved(w: Watch, state: BuyState, amount: string | null, question: string | null): void {
+    w.last = state;
+    w.amount = amount;
+    w.question = question;
     for (const f of w.changed.splice(0)) f();
     if (w.onLate) w.onLate(this.answer(w));
-    if (a.state === 'released' || a.state === 'not_bought') this.open.delete(w.thread);
-    return true;
   }
 
   questionIn(channel: string, thread: string): { postTs: string; member: string; question: string } | null {
@@ -158,7 +216,7 @@ export class BuyWaiter {
 
   async wait(postTs: string, ms: number, signal?: AbortSignal): Promise<BuyAnswer> {
     const w = this.open.get(postTs);
-    if (!w) throw new Error('no purchase is open for that post');
+    if (!w) throw new Error('no request is open for that post');
     const until = (span: number) => new Promise<void>((ok) => {
       if (w.last !== 'pending' || signal?.aborted || span <= 0) return ok();
       const t = setTimeout(ok, span);

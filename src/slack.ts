@@ -15,12 +15,27 @@ export class SlackError extends Error {
   }
 }
 
+export interface SlackFile { id: string; name: string; size: number; user: string; url: string }
+
+export const SLACK_FILE_HOST = 'files.slack.com';
+
+export function slackFileUrl(u: unknown, first = true): URL | null {
+  if (typeof u !== 'string') return null;
+  let url: URL;
+  try { url = new URL(u); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  const host = url.hostname.toLowerCase();
+  return host === SLACK_FILE_HOST || (!first && host.endsWith('.slack.com')) ? url : null;
+}
+
 export interface Slack {
   authTest(): Promise<{ userId: string; teamId: string; botId: string }>;
   openSocket(): Promise<string>;
   post(m: { channel: string; text: string; thread_ts?: string }): Promise<string>;
   ephemeral(m: { channel: string; user: string; text: string; thread_ts?: string }): Promise<void>;
   permalink(channel: string, ts: string): Promise<string | null>;
+  fileInfo(id: string): Promise<SlackFile>;
+  download(url: string, maxBytes: number): Promise<Buffer>;
 }
 
 export class SlackApi implements Slack {
@@ -66,5 +81,34 @@ export class SlackApi implements Slack {
     } catch {
       return null;
     }
+  }
+
+  async fileInfo(id: string): Promise<SlackFile> {
+    const f = (await this.send('files.info', { file: id }, 'bot', true)).file ?? {};
+    return { id: String(f.id ?? ''), name: String(f.name ?? ''), size: Number(f.size), user: String(f.user ?? ''), url: String(f.url_private_download ?? f.url_private ?? '') };
+  }
+
+  async download(url: string, maxBytes: number): Promise<Buffer> {
+    let at = slackFileUrl(url);
+    for (let hop = 0; at && hop < 4; hop++) {
+      const res = await this.o.fetch(at, { headers: at.hostname === SLACK_FILE_HOST ? { authorization: `Bearer ${this.o.botToken}` } : {}, redirect: 'manual', signal: AbortSignal.timeout(120_000) });
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel();
+        at = slackFileUrl(new URL(res.headers.get('location') ?? '', at).toString(), false);
+        continue;
+      }
+      if (res.status !== 200 || !res.body) throw new SlackError('file download', `HTTP ${res.status}`);
+      const declared = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > maxBytes) { await res.body.cancel(); throw new SlackError('file download', `a file over ${maxBytes} bytes`); }
+      const parts: Buffer[] = [];
+      let n = 0;
+      for await (const chunk of res.body) {
+        n += chunk.length;
+        if (n > maxBytes) throw new SlackError('file download', `a file over ${maxBytes} bytes`);
+        parts.push(Buffer.from(chunk));
+      }
+      return Buffer.concat(parts);
+    }
+    throw new SlackError('file download', 'an address outside Slack\'s file host');
   }
 }

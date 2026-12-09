@@ -163,13 +163,19 @@ describe('buy text and checks', () => {
 describe('Crow answer parser', () => {
   it('reads job, state and amount rows only', () => {
     const t = '<@U0GOFER> Delivered and paid.\n```\njob: slack-C1-1.2\nstate: released\namount: 2.5 tUSDC\nwork: 12 bytes\n```';
-    assert.deepEqual(parseAnswer(t, 6), { job: 'slack-C1-1.2', state: 'released', amountBaseUnits: '2500000', question: null });
+    assert.deepEqual(parseAnswer(t, 6), { job: 'slack-C1-1.2', state: 'released', amountBaseUnits: '2500000', question: null, work: null, deal: null });
+    const hex = 'ab'.repeat(32);
+    const full = parseAnswer(`x\n\`\`\`\nstate: settled\nwork: 12 bytes, SHA-256 ${hex}\ndeal: 0x${'CD'.repeat(32)}\n\`\`\``, 6);
+    assert.deepEqual([full.state, full.work, full.deal], ['released', { bytes: 12, sha256: hex }, `0x${'cd'.repeat(32)}`]);
+    assert.equal(parseAnswer('x\n```\nwork: none\n```', 6).work, 'none');
+    for (const bad of ['12 bytes, SHA-256 abc', '-1 bytes, SHA-256 ' + hex, '012 bytes, SHA-256 ' + hex, `12 bytes, SHA-256 ${hex.toUpperCase()}`]) assert.equal(parseAnswer(`x\n\`\`\`\nwork: ${bad}\n\`\`\``, 6).work, null, bad);
+    assert.equal(parseAnswer('x\n```\ndeal: 0x12\n```', 6).deal, null);
     assert.equal(parseAnswer('state: released', 6).state, null, 'rows outside the fenced block do not count');
     assert.equal(parseAnswer('x\n```\nstate: declined\n```', 6).state, 'not_bought');
     assert.equal(parseAnswer('x\n```\nstate: needs_approval\n```', 6).state, 'needs_approval');
     assert.equal(parseAnswer('x\n```\nstate: something new\n```', 6).state, 'pending');
     const q = parseAnswer('<@U0GOFER> I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them.\n```\njob: slack-C1-1.2\nstate: needs_consent\nseller: Crow\'s test seller\n```', 6);
-    assert.deepEqual(q, { job: 'slack-C1-1.2', state: 'needs_consent', amountBaseUnits: null, question: 'I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them.' });
+    assert.deepEqual(q, { job: 'slack-C1-1.2', state: 'needs_consent', amountBaseUnits: null, question: 'I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them.', work: null, deal: null });
     assert.equal(parseAnswer('x\n```\nstate: released\n```', 6).question, null);
   });
 });

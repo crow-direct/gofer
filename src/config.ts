@@ -12,6 +12,9 @@ export interface BuyConfig {
   maxPerDay: number;
   waitSec: number;
   inPrivateRepoTasks: boolean;
+  deliveryToPr: boolean;
+  maxDeliveryBytes: number;
+  askCrow: boolean;
 }
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -131,6 +134,9 @@ export function parseConfig(raw: unknown): Config {
       maxPerDay: int(b.maxPerDay, 'buy.maxPerDay', 0, 1000),
       waitSec: int(b.waitSec, 'buy.waitSec', 10, 100),
       inPrivateRepoTasks: b.inPrivateRepoTasks === true,
+      deliveryToPr: b.deliveryToPr === true,
+      maxDeliveryBytes: b.maxDeliveryBytes === undefined ? 2_000_000 : int(b.maxDeliveryBytes, 'buy.maxDeliveryBytes', 1, 5_000_000),
+      askCrow: b.askCrow === true,
     };
     if (opsChannels.includes(buy.channel)) fail('buy.channel must not be an ops channel');
   }

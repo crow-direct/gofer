@@ -1,6 +1,6 @@
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { checkRequest, requestText, type BuyAnswer, type BuyWaiter } from './buy.ts';
+import { checkAsk, checkRequest, requestText, type BuyAnswer, type BuyWaiter, type Delivery } from './buy.ts';
 import { basename, join } from 'node:path';
 import type { BuyConfig, Config, ModelConfig, RepoConfig } from './config.ts';
 import { gate, type GateResult } from './gate.ts';
@@ -34,6 +34,8 @@ export interface ToolContext {
   onPr: (pr: { number: number; url: string; draft: boolean; gate: GateResult }) => void;
   onBuy: (asked: { text: string; link: string | null; amount: string }, answer: BuyAnswer) => void;
   onLateBuy: (answer: BuyAnswer) => void;
+  onDelivered: (d: Delivery, thread: string | null) => void;
+  onAsk: (request: string, link: string | null, state: string) => void;
 }
 
 export const toolDefs = new WeakMap<object, any[]>();
@@ -89,6 +91,24 @@ export function prBody(c: { task: TaskInfo; config: Config; gate: GateResult; us
   ].join('\n');
 }
 
+export interface ShipContext { github: GitHub; env: GitEnv; paths: GitPaths; gitBase: string; config: Config; repo: RepoConfig; signal?: AbortSignal; onPushed?: (branch: string) => void; log: Logger; taskId: string }
+
+export async function shipDraft(s: ShipContext, p: { branch: string; title: string; message: string; body: () => string }): Promise<{ number: number; url: string; draft: boolean }> {
+  const { owner, name, base } = s.repo;
+  await commit(s.env, s.paths, { name: s.config.github.botName, email: s.config.github.botEmail }, p.message);
+  const body = p.body();
+  if (s.signal?.aborted) throw new Error('the task was stopped before the push');
+  return s.github.withToken(owner, name, { contents: 'write', pull_requests: 'write' }, async (token) => {
+    if (s.signal?.aborted) throw new Error('the task was stopped before the push');
+    await pushBranch(s.env, s.paths, `${s.gitBase}/${owner}/${name}.git`, p.branch, token);
+    s.onPushed?.(p.branch);
+    if (s.signal?.aborted) throw new Error('the task was stopped after the push; no pull request was opened');
+    const opened = await s.github.draftPull(token, owner, name, { title: p.title, head: p.branch, base, body });
+    await s.github.label(token, owner, name, opened.number, 'agent').catch((e) => s.log('github.label_failed', { task: s.taskId, why: (e as Error).message }));
+    return opened;
+  });
+}
+
 export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithInstance; names: string[] } {
   let prOpened = false;
   const line = z.string().min(3).max(300).regex(/^[^\n\r]+$/);
@@ -127,21 +147,10 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
       if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was pushed.' }, true);
       prOpened = true;
       const branch = branchName(ctx.task.id, ctx.task.text);
-      const { owner, name, base } = ctx.task.repo;
-      await commit(ctx.env, ctx.paths, { name: ctx.config.github.botName, email: ctx.config.github.botEmail }, `${a.title}\n\nWritten by Gofer for task ${ctx.task.id}.\n`);
-      const usage = ctx.usage();
-      const body = prBody({ task: ctx.task, config: ctx.config, gate: g, usage }, a);
-      if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was pushed.' }, true);
       let pr: { number: number; url: string; draft: boolean };
       try {
-        pr = await ctx.github.withToken(owner, name, { contents: 'write', pull_requests: 'write' }, async (token) => {
-        if (ctx.signal.aborted) throw new Error('the task was stopped before the push');
-        await pushBranch(ctx.env, ctx.paths, `${ctx.gitBase}/${owner}/${name}.git`, branch, token);
-        ctx.onPushed(branch);
-        if (ctx.signal.aborted) throw new Error('the task was stopped after the push; no pull request was opened');
-        const opened = await ctx.github.draftPull(token, owner, name, { title: a.title, head: branch, base, body });
-        await ctx.github.label(token, owner, name, opened.number, 'agent').catch((e) => ctx.log('github.label_failed', { task: ctx.task.id, why: (e as Error).message }));
-        return opened;
+        pr = await shipDraft({ github: ctx.github, env: ctx.env, paths: ctx.paths, gitBase: ctx.gitBase, config: ctx.config, repo: ctx.task.repo, signal: ctx.signal, onPushed: ctx.onPushed, log: ctx.log, taskId: ctx.task.id }, {
+          branch, title: a.title, message: `${a.title}\n\nWritten by Gofer for task ${ctx.task.id}.\n`, body: () => prBody({ task: ctx.task, config: ctx.config, gate: g, usage: ctx.usage() }, a),
         });
       } catch (e) {
         const why = (e as Error).message;
@@ -160,6 +169,10 @@ export function buildServer(ctx: ToolContext): { server: McpSdkServerConfigWithI
   if (buy && ctx.waiter && (ctx.task.repo.public || buy.inPrivateRepoTasks)) {
     tools.push(buyTool(ctx, buy, ctx.waiter));
     names.push('mcp__gofer__ask_crow_to_buy');
+  }
+  if (buy && ctx.waiter && buy.askCrow && ctx.config.members.includes(ctx.task.member) && (ctx.task.repo.public || buy.inPrivateRepoTasks)) {
+    tools.push(askTool(ctx, buy, ctx.waiter));
+    names.push('mcp__gofer__ask_crow');
   }
   for (const t of tools) {
     const run = t.handler;
@@ -222,12 +235,34 @@ function buyTool(ctx: ToolContext, buy: BuyConfig, waiter: BuyWaiter) {
     const text = requestText(buy, a);
     ctx.state.countPurchase(ctx.task.id);
     const ts = await ctx.slack.post({ channel: buy.channel, text });
-    waiter.watch(ts, { channel: ctx.task.channel, thread: ctx.task.thread, member: ctx.task.member });
-    const link = await ctx.slack.permalink(buy.channel, ts);
+    let link: string | null = null;
+    waiter.watch(ts, { channel: ctx.task.channel, thread: ctx.task.thread, member: ctx.task.member }, { onFile: (d) => ctx.onDelivered(d, link) });
+    link = await ctx.slack.permalink(buy.channel, ts);
     ctx.log('buy.asked', { task: ctx.task.id, ts, most: checked.most });
     const answer = await waiter.wait(ts, buy.waitSec * 1000, ctx.signal);
     if (answer.state === 'pending' || answer.state === 'needs_approval' || answer.state === 'needs_consent') waiter.onLate(ts, (late) => ctx.onLateBuy({ ...late, thread: link }));
     ctx.onBuy({ text, link, amount: units(checked.most, buy.token.decimals) }, { ...answer, thread: link });
     return reply({ state: answer.state, jobId: answer.jobId, amountBaseUnits: answer.amountBaseUnits, thread: link, ...(answer.state === 'needs_consent' ? { question: answer.question ?? null, next: 'Gofer showed Crow\'s question to the member in the task thread and relays their reply. Do not ask Crow again; report the question and finish.' } : {}) });
+  });
+}
+
+function askTool(ctx: ToolContext, buy: BuyConfig, waiter: BuyWaiter) {
+  return tool('ask_crow', 'Ask Crow, the company\'s purchasing and vault agent, for one thing other than a purchase, in plain words, in one line, without mentioning Crow. Read how Crow wants to be asked in Crow\'s own docs first (read_repo_file). Crow decides and acts; a vault change needs the owner\'s approval, which Crow asks for. Purchases go through ask_crow_to_buy. Asks and purchases share the task\'s and the day\'s request counts.', {
+    request: z.string().min(3).max(300),
+  }, async (a) => {
+    if (!ctx.config.members.includes(ctx.task.member)) return reply({ error: 'the task was not started by a listed member' }, true);
+    if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was asked.' }, true);
+    const refusal = checkAsk(buy, a.request, ctx.state.purchases(ctx.task.id));
+    if (refusal) return reply({ error: `Refused: ${refusal}. Nothing was asked.` }, true);
+    ctx.state.countPurchase(ctx.task.id);
+    const request = a.request.trim().replace(/[.\s]+$/, '');
+    const ts = await ctx.slack.post({ channel: buy.channel, text: `<@${buy.crowBotUserId}> ${request}. Ref ${ctx.task.id}.` });
+    waiter.watch(ts, undefined, { kind: 'ask' });
+    const link = await ctx.slack.permalink(buy.channel, ts);
+    ctx.log('ask.asked', { task: ctx.task.id, ts });
+    const answer = await waiter.wait(ts, buy.waitSec * 1000, ctx.signal);
+    if (answer.state === 'pending') waiter.onLate(ts, () => ctx.onLateBuy({ ...answer, state: 'answered', thread: link }));
+    ctx.onAsk(request, link, answer.state);
+    return reply({ asked: true, answered: answer.state === 'answered', thread: link, next: 'Crow answers in that thread. Approvals are the owner\'s; nothing is approved here.' });
   });
 }
