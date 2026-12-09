@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 022
 
-HOLDBACK_REPO=https://github.com/rafaeldavid/crow
+HOLDBACK_REPO=https://github.com/crow-direct/crow
 
 holdback=""
 while [ $# -gt 0 ]; do
@@ -16,6 +16,7 @@ done
 
 install -d -m 0755 /srv/crow
 if [ ! -d /srv/crow/holdback/.git ]; then git clone --quiet --filter=blob:none "$HOLDBACK_REPO" /srv/crow/holdback; fi
+git -C /srv/crow/holdback remote set-url origin "$HOLDBACK_REPO"
 git -C /srv/crow/holdback fetch --quiet origin
 git -C /srv/crow/holdback checkout --quiet --force --detach "$holdback"
 [ "$(git -C /srv/crow/holdback rev-parse HEAD)" = "$holdback" ] || { echo "install: holdback is not at $holdback" >&2; exit 1; }
@@ -38,7 +39,8 @@ fi
 host_dirs
 ensure_user gofer
 chmod 0700 /var/lib/gofer
-install_node "$(tr -dc '0-9' < "${D%/deploy}/.nvmrc")"
+install_node
+[ "$(node --version | sed -E 's/^v([0-9]+).*/\1/')" = "$(tr -dc '0-9' < "${D%/deploy}/.nvmrc")" ] || die "the base pins Node $(node --version), not the major version in .nvmrc"
 node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=21)?0:1)' || die "Node $(node --version) is older than 22.21, which the proxy setting needs"
 install_op
 if ! command -v squid >/dev/null 2>&1; then apt-get install -y -q squid >/dev/null; fi
