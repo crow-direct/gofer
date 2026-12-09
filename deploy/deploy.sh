@@ -3,7 +3,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-HOLDBACK_COMMIT=765ccec5eb1ed780117099b8051ce3e4f0f0234d
+HOLDBACK_COMMIT=c261852c5bd9b3eeb3fa0a0e515d0fca1fc2eb47
 die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 
 host=""; ref=main; yes=0; user=crow
