@@ -107,6 +107,7 @@ systemctl stop crow-secrets
 [ "$(systemctl is-active ops-agent || true)" != active ] || fail "the agent runs without its secrets"
 ok "no secret in the journal; stopping crow-secrets removes them and stops the agent"
 
+bash "$HERE/ci-crash-test.sh" --disposable-machine
 bash "$HERE/ci-upgrade-test.sh" "$holdback"
 rm -f /usr/local/sbin/op
 echo "ci-test: all checks passed"

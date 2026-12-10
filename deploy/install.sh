@@ -29,30 +29,43 @@ OLD=gofer
 OLD_HOME="/var/lib/$OLD"
 say "holdback at $holdback (the shared base)"
 
+check_old_home() {
+  local p
+  for p in "$OLD_HOME" "$OLD_HOME/"{"$OLD","$NAME"}{"",/state,"/state/$OLD.log","/state/$NAME.log","/state/$OLD.lock"}; do
+    [ ! -L "$p" ] || die "$p is a symbolic link, so no state was moved"
+  done
+  if [ -e "$OLD_HOME/$OLD" ] && [ -e "$OLD_HOME/$NAME" ]; then die "both $OLD_HOME/$OLD and $OLD_HOME/$NAME exist, so no state was moved: keep the one with today's counts, move the other away, and deploy again"; fi
+  if [ -e "$HOME_DIR" ] && { [ -e "$OLD_HOME/$OLD" ] || [ -e "$OLD_HOME/$NAME" ]; }; then die "both $OLD_HOME and $HOME_DIR hold state, so no state was moved: keep the one with today's counts, move the other away, and deploy again"; fi
+}
+
 migrate() {
-  local u
+  local u state
   for u in "$OLD-mirror.timer" "$OLD-mirror.service" "$OLD.service"; do
     [ -f "/etc/systemd/system/$u" ] || continue
     systemctl disable --quiet "$u" 2>/dev/null || true
     systemctl stop "$u" || die "could not stop $u, so nothing was moved"
   done
   if id -u "$OLD" >/dev/null 2>&1 && pgrep -u "$OLD" >/dev/null; then die "a process of the user $OLD still runs, so nothing was moved"; fi
-  if [ -d "$OLD_HOME/$OLD/state" ] && [ -e "$HOME_DIR" ]; then die "both $OLD_HOME and $HOME_DIR hold state: keep the one with today's counts, move the other away, and deploy again"; fi
-  for u in "$OLD-mirror.timer" "$OLD-mirror.service" "$OLD.service"; do rm -f "/etc/systemd/system/$u"; done
-  systemctl daemon-reload
-  if id -u "$OLD" >/dev/null 2>&1 && ! id -u "$NAME" >/dev/null 2>&1; then usermod -l "$NAME" -d "$HOME_DIR" "$OLD"; say "the user $OLD is now $NAME"; fi
-  if getent group "$OLD" >/dev/null && ! getent group "$NAME" >/dev/null; then groupmod -n "$NAME" "$OLD"; fi
-  if [ -d "$OLD_HOME" ] && [ ! -e "$HOME_DIR" ]; then mv -T "$OLD_HOME" "$HOME_DIR"; say "state moved from $OLD_HOME to $HOME_DIR"; fi
-  if [ -d "$HOME_DIR/$OLD" ] && [ ! -e "$HOME_DIR/$NAME" ]; then mv -T "$HOME_DIR/$OLD" "$HOME_DIR/$NAME"; fi
-  if [ -f "$HOME_DIR/$NAME/state/$OLD.log" ] && [ ! -e "$HOME_DIR/$NAME/state/$NAME.log" ]; then mv "$HOME_DIR/$NAME/state/$OLD.log" "$HOME_DIR/$NAME/state/$NAME.log"; fi
-  rm -f "$HOME_DIR/$NAME/state/$OLD.lock"
-  if [ -f "$ETC/$OLD-config.json" ] && [ ! -e "$ETC/$NAME-config.json" ]; then mv "$ETC/$OLD-config.json" "$ETC/$NAME-config.json"; fi
+  check_old_home
   if [ -d "$SRV/$OLD" ]; then
     rm -rf "$SRV/$NAME.prev"
     if [ -d "$SRV/$NAME" ]; then rm -rf "${SRV:?}/$OLD"; else mv -T "$SRV/$OLD" "$SRV/$NAME"; fi
   fi
-  rm -rf "$SRV/$OLD.prev" "$SRV/$OLD.next" "$LIB/$OLD.refs"
   printf 'The ops agent lives in %s/%s. This file stops an installer from before the rename, so two agents never run.\n' "$SRV" "$NAME" > "$SRV/$OLD"
+  for u in "$OLD-mirror.timer" "$OLD-mirror.service" "$OLD.service"; do rm -f "/etc/systemd/system/$u"; done
+  systemctl daemon-reload
+  if id -u "$OLD" >/dev/null 2>&1 && ! id -u "$NAME" >/dev/null 2>&1; then usermod -l "$NAME" -d "$HOME_DIR" "$OLD"; say "the user $OLD is now $NAME"; fi
+  if getent group "$OLD" >/dev/null && ! getent group "$NAME" >/dev/null; then groupmod -n "$NAME" "$OLD"; fi
+  if [ -f "$ETC/$OLD-config.json" ] && [ ! -e "$ETC/$NAME-config.json" ]; then mv "$ETC/$OLD-config.json" "$ETC/$NAME-config.json"; fi
+  rm -rf "$SRV/$OLD.prev" "$SRV/$OLD.next" "$LIB/$OLD.refs"
+  if [ -d "$OLD_HOME" ] && [ ! -e "$HOME_DIR" ]; then
+    if [ -d "$OLD_HOME/$OLD" ]; then mv -T "$OLD_HOME/$OLD" "$OLD_HOME/$NAME"; fi
+    state="$OLD_HOME/$NAME/state"
+    if [ -f "$state/$OLD.log" ] && [ ! -e "$state/$NAME.log" ]; then mv -T "$state/$OLD.log" "$state/$NAME.log"; fi
+    rm -f "$state/$OLD.lock"
+    mv -T "$OLD_HOME" "$HOME_DIR"
+    say "state moved from $OLD_HOME to $HOME_DIR"
+  fi
 }
 
 if [ "$IN/$OLD.tar" -nt "$IN/$NAME.tar" ]; then
@@ -70,6 +83,8 @@ else
   [ -d "$CODE" ] || die "no code: deploy.sh uploads $NAME.tar"
 fi
 D="$CODE/deploy"
+[ -f "$D/systemd/$NAME.service" ] || die "the code in $CODE is from before the rename of 2026-12-10"
+check_old_home
 
 host_dirs
 install_node
