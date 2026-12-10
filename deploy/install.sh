@@ -75,13 +75,13 @@ host_dirs
 install_node
 [ "$(node --version | sed -E 's/^v([0-9]+).*/\1/')" = "$(tr -dc '0-9' < "$CODE/.nvmrc")" ] || die "the base pins Node $(node --version), not the major version in .nvmrc"
 node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=21)?0:1)' || die "Node $(node --version) is older than 22.21, which the proxy setting needs"
+if [ -f "$IN/config.json" ]; then
+  (cd "$CODE" && node --no-warnings --input-type=module -e 'const { parseConfig } = await import("./src/config.ts"); const { readFileSync } = await import("node:fs"); parseConfig(JSON.parse(readFileSync(process.argv[1], "utf8")));' "$IN/config.json") \
+    || die "the uploaded config does not pass the parser (the line above says why; the agent works only on crow and crow-ops-private)"
+fi
 install_op
 if ! command -v squid >/dev/null 2>&1; then apt-get install -y -q squid >/dev/null; fi
-install -m 0644 -o root -g root "$D/squid.conf" /etc/squid/squid.conf
-squid -k parse -f /etc/squid/squid.conf >/dev/null 2>&1 || die "deploy/squid.conf does not parse"
-systemctl enable --quiet squid
-systemctl restart squid
-say "egress proxy on 127.0.0.1:3128"
+squid -k parse -f "$D/squid.conf" >/dev/null 2>&1 || die "deploy/squid.conf does not parse"
 corepack enable
 
 if [ "$CODE" = "$SRV/$NAME.next" ]; then
@@ -89,14 +89,14 @@ if [ "$CODE" = "$SRV/$NAME.next" ]; then
   chown -R root:root "$CODE"
   chmod -R go-w "$CODE"
 fi
-if [ -f "$IN/config.json" ]; then
-  (cd "$CODE" && node --no-warnings --input-type=module -e 'const { parseConfig } = await import("./src/config.ts"); const { readFileSync } = await import("node:fs"); parseConfig(JSON.parse(readFileSync(process.argv[1], "utf8")));' "$IN/config.json") \
-    || die "the uploaded config does not pass the parser (the line above says why; the agent works only on crow and crow-ops-private)"
-fi
 
 migrate
 ensure_user "$NAME"
 chmod 0700 "$HOME_DIR"
+install -m 0644 -o root -g root "$D/squid.conf" /etc/squid/squid.conf
+systemctl enable --quiet squid
+systemctl restart squid
+say "egress proxy on 127.0.0.1:3128"
 
 if [ "$CODE" = "$SRV/$NAME.next" ]; then
   rm -rf "$SRV/$NAME.prev"
