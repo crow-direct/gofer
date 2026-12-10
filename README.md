@@ -4,7 +4,7 @@ Odin is Crow's own engineering and operations agent in Slack. This page calls it
 
 The agent is a separate bot and app from Crow (Rafa, 2026-12-02). The only link between them is one Slack message and one allowlist entry in Crow's app.
 
-**State.** Built to Crow's spec of 2026-12-02, which lives in Crow's private planning repository. The tests pass against stand-ins, with no network and no token. It has not run against real Slack, GitHub or the model.
+**State.** Built to Crow's spec of 2026-12-02, which lives in Crow's private planning repository. It has run on its own server since 2026-12-02. The tests pass against stand-ins, with no network and no token.
 
 ## The name
 
@@ -60,13 +60,13 @@ In Slack, in a task's thread: `@Odin status` and `@Odin stop`. While Crow's ques
 
 No session does these steps; they are Rafa's.
 
-1. **Repository.** `crow-direct/gofer` exists. Clone it on the machine that runs the agent (step 3).
+1. **Repository.** `crow-direct/ops-agent` exists (`crow-direct/gofer` until 2026-12-10; GitHub redirects the old address). Clone it on the machine that runs the agent (step 3).
 2. **Anthropic.** In the Claude Console, create a workspace for the agent (`gofer` today), set its monthly spend limit, and create one API key there, with an expiry, straight into 1Password (item `gofer-anthropic`).
 3. **Folders and the env file.**
    ```
    mkdir -m 700 "$HOME/ops-agent"
    install -m 600 /dev/null "$HOME/ops-agent/ops-agent.env"
-   git clone https://github.com/crow-direct/gofer.git "$HOME/ops-agent/code"
+   git clone https://github.com/crow-direct/ops-agent.git "$HOME/ops-agent/code"
    ```
    Then install: `cd "$HOME/ops-agent/code" && pnpm install --frozen-lockfile`.
 4. **Slack app.** At api.slack.com/apps: Create New App, From a manifest, paste `manifest.json`, install it to the workspace. The manifest asks for `files:read` so the agent can download files Crow delivers. An app installed before that scope was added must be updated from the manifest and reinstalled. Generate an app-level token with the scope `connections:write`. Copy the bot token. Put both in `ops-agent.env` and in 1Password (item `gofer-slack`).
