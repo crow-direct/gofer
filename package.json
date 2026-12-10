@@ -1,5 +1,5 @@
 {
-  "name": "gofer",
+  "name": "ops-agent",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",

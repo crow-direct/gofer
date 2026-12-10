@@ -96,11 +96,12 @@ export async function runTask(d: Deps, t: TaskInfo, abort: AbortController, prog
     workerNames = Object.keys(workers);
     const hook = guard({ worktree: paths.workTree, maintainers, tools: [...FILE_TOOLS, ...names], workers: workerNames, agentCalls: { n: 0 }, maxAgentCalls: 6 },
       (tool, why, agentId) => d.log('guard.denied', { task: t.id, tool, why, ...(agentId ? { agentId } : {}) }));
-    const buying = names.includes('mcp__gofer__ask_crow_to_buy');
-    const asking = names.includes('mcp__gofer__ask_crow');
+    const buying = names.includes('mcp__ops-agent__ask_crow_to_buy');
+    const asking = names.includes('mcp__ops-agent__ask_crow');
     const configured = [...Object.values(c.models).map((m) => m.id), ...Object.values(c.workers).map((w) => w.id)];
     const pinOf = (family: string) => configured.find((id) => id.startsWith(`claude-${family}-`)) ?? t.model.id;
     const options = buildOptions({
+      name: c.name,
       worktree: paths.workTree, limits: c.limits, model: t.model, workers, pins: { sonnet: pinOf('sonnet'), opus: pinOf('opus'), haiku: pinOf('haiku'), fable: pinOf('fable') },
       anthropicKey: d.anthropicKey, proxy: d.proxy, home: d.dirs.home, claudeConfig: d.dirs.claudeConfig, server, ownTools: names, hook, abort, buying, asking,
       onSwitch: (from, to) => { progress.reason = `switch: the SDK switched the model from ${from} to ${to}`; d.log('model.switched', { task: t.id, from, to }); },
@@ -209,7 +210,7 @@ export function buyLine(state: string, amount: string | null, c: Config, questio
   const dec = c.buy?.token.decimals ?? 0;
   const amt = amount ? ` ${units(amount, dec)} ${sym}` : '';
   if (state === 'needs_approval') return 'Crow: needs approval. An approver decides in #procurement.';
-  if (state === 'needs_consent') return `Crow asks: "${fromModel(question ?? 'a question', c.linkAllowlist, 400)}" ${member ? `<@${member}>, reply` : 'Reply'} here with "@Gofer" and your answer, such as "@Gofer yes", and Gofer passes it to Crow word for word. Nothing is bought until Crow has your yes.`;
+  if (state === 'needs_consent') return `Crow asks: "${fromModel(question ?? 'a question', c.linkAllowlist, 400)}" ${member ? `<@${member}>, reply` : 'Reply'} here with "@${c.name}" and your answer, such as "@${c.name} yes", and ${c.name} passes it to Crow word for word. Nothing is bought until Crow has your yes.`;
   if (state === 'released') return `Crow: delivered and paid,${amt || ' amount not read'}.`;
   if (state === 'not_bought') return 'Crow: not bought.';
   return 'Crow: no answer yet. The answer will follow here.';

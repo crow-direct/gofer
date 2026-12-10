@@ -1,4 +1,5 @@
 {
+  "name": "Odin",
   "teamId": "T0EXAMPLE01",
   "opsChannels": [
     "C0REPLACEME"
@@ -16,9 +17,7 @@
   },
   "defaultRepo": "crow",
   "github": {
-    "clientId": "Iv23liREPLACEME",
-    "botName": "gofer[bot]",
-    "botEmail": "gofer[bot]@users.noreply.github.com"
+    "clientId": "Iv23liREPLACEME"
   },
   "buy": {
     "channel": "C0EXAMPLE01",

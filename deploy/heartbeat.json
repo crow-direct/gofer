@@ -1,13 +1,13 @@
 {
-  "role": "gofer",
+  "role": "ops-agent",
   "units": [
     { "unit": "crow-secrets.service", "name": "the secrets loader", "mustRun": true },
     { "unit": "squid.service", "name": "the egress proxy", "mustRun": true },
-    { "unit": "gofer.service", "name": "Gofer", "mustRun": true },
-    { "unit": "gofer-mirror.service", "name": "the mirror fetch", "mustRun": false }
+    { "unit": "ops-agent.service", "name": "the ops agent", "mustRun": true },
+    { "unit": "ops-agent-mirror.service", "name": "the mirror fetch", "mustRun": false }
   ],
   "sockets": [
-    { "unit": "gofer.service", "name": "Gofer's socket to Slack", "grep": "socket: |gofer.started", "up": "\"line\":\"socket: connected\"", "down": "socket: (could not open a connection|Slack asked to reconnect)|gofer\\.started" }
+    { "unit": "ops-agent.service", "name": "the ops agent's socket to Slack", "grep": "socket: |agent.started", "up": "\"line\":\"socket: connected\"", "down": "socket: (could not open a connection|Slack asked to reconnect)|agent\\.started" }
   ],
-  "logs": "journalctl -u gofer -u gofer-mirror -u crow-secrets -u squid -n 100"
+  "logs": "journalctl -u ops-agent -u ops-agent-mirror -u crow-secrets -u squid -n 100"
 }

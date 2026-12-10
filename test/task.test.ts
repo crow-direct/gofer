@@ -27,7 +27,7 @@ async function setup(script: Step[], o: { init?: (op: any) => any; files?: Recor
 }
 
 const fix: Step = { tool: 'Edit', input: { file_path: 'docs/quickstart.md', old_string: 'teh typo', new_string: 'the typo' } };
-const open: Step = { tool: 'mcp__gofer__open_pr', input: { title: 'docs(quickstart): fix the typo in step 3', why: 'Step 3 had a typo.', changes: ['Fix one word in docs/quickstart.md.'], scope: 'One line of docs.', verification: 'Nothing ran locally; CI is the gate.' } };
+const open: Step = { tool: 'mcp__ops-agent__open_pr', input: { title: 'docs(quickstart): fix the typo in step 3', why: 'Step 3 had a typo.', changes: ['Fix one word in docs/quickstart.md.'], scope: 'One line of docs.', verification: 'Nothing ran locally; CI is the gate.' } };
 
 describe('a task end to end', () => {
   it('edits, pushes one branch, opens a draft PR with one narrowed token, revokes it and reports', async () => {
@@ -44,7 +44,7 @@ describe('a task end to end', () => {
     const pull = s.g.requests.find((r) => r.path.endsWith('/pulls'))!;
     assert.equal(pull.body.draft, true);
     assert.equal(pull.body.base, 'main');
-    assert.match(pull.body.body, /^> Written by Gofer/);
+    assert.match(pull.body.body, /^> Written by Odin/);
     assert.equal(s.g.requests.filter((r) => r.method === 'DELETE' && r.path === '/installation/token').length, 1);
     assert.deepEqual(s.g.requests.find((r) => r.path.endsWith('/labels'))!.body, { labels: ['agent'] });
     const done = s.slack.texts(OPS).at(-1)!;
@@ -100,7 +100,7 @@ describe('a task end to end', () => {
     const last = s.slack.texts(OPS).at(-1)!;
     assert.match(last, /^Failed: the pull request was not opened \(GitHub answered 422 on POST \/app\/installations\/(?:\{id\}|\d+)\/access_tokens\)\. Nothing was pushed\./);
     assert.doesNotMatch(s.remote.refs(), /ops-agent\//);
-    assert.match(JSON.stringify(s.played.results.find((r) => r.tool === 'mcp__gofer__open_pr')?.out), /a retry is a new task/);
+    assert.match(JSON.stringify(s.played.results.find((r) => r.tool === 'mcp__ops-agent__open_pr')?.out), /a retry is a new task/);
   });
 
   it("opens a regular PR, saying why, where the repository's plan has no draft PRs (private repositories on GitHub Free)", async () => {
@@ -111,7 +111,7 @@ describe('a task end to end', () => {
     const pulls = s.g.requests.filter((r) => r.path.endsWith('/pulls'));
     assert.deepEqual(pulls.map((r) => r.body.draft), [true, false]);
     assert.match(pulls[1]!.body.body, /^> Opened as a regular pull request, because this repository's GitHub plan has no draft pull requests\./);
-    assert.match(pulls[1]!.body.body, /> Written by Gofer/);
+    assert.match(pulls[1]!.body.body, /> Written by Odin/);
     assert.match(s.slack.texts(OPS).at(-1)!, /^Done\. PR 913 is open \(a regular PR: this repository has no draft PRs; it waits for a maintainer\): /);
     assert.equal(s.g.requests.filter((r) => r.method === 'DELETE').length, 1, 'one token, revoked once');
   });
@@ -168,7 +168,7 @@ describe('a task end to end', () => {
     const cases: Array<[string, (o: any) => any]> = [
       ['an extra tool', (o) => initMessage(o, { tools: [...o.tools, 'Bash'] })],
       ['WebFetch', (o) => initMessage(o, { tools: [...o.tools, 'WebFetch'] })],
-      ['an extra MCP server', (o) => initMessage(o, { mcp_servers: [{ name: 'gofer' }, { name: 'github' }] })],
+      ['an extra MCP server', (o) => initMessage(o, { mcp_servers: [{ name: 'ops-agent' }, { name: 'github' }] })],
       ['a wrong model', (o) => initMessage(o, { model: 'claude-opus-5-5' })],
       ['a plugin', (o) => initMessage(o, { plugins: [{ name: 'x', path: '/x' }] })],
       ['a claude.ai login', (o) => initMessage(o, { apiKeySource: 'oauth' })],
@@ -203,7 +203,7 @@ describe('a task end to end', () => {
     assert.ok(!Object.values(o.env!).some((v) => /xox|ghs_|BEGIN/.test(String(v))), 'no Slack or GitHub secret reaches the subprocess');
     assert.equal(o.hooks!.PreToolUse![0]!.onFailure, 'block');
     assert.ok(o.disallowedTools!.includes('Bash') && o.disallowedTools!.includes('WebFetch'));
-    assert.deepEqual(Object.keys(o.mcpServers!), ['gofer']);
+    assert.deepEqual(Object.keys(o.mcpServers!), ['ops-agent']);
   });
 
   it('turns a symbolic link of the repository into a text file in the clone', async () => {
@@ -217,7 +217,7 @@ describe('the diff gate on real diffs', () => {
   const refused = async (steps: Step[], why: RegExp, files?: Record<string, string>) => {
     const s = await setup([...steps, open, { final: 'x' }], { files });
     await runTask(s.d, info(), new AbortController(), progress());
-    const out = JSON.stringify(s.played.results.find((r) => r.tool === 'mcp__gofer__open_pr')?.out);
+    const out = JSON.stringify(s.played.results.find((r) => r.tool === 'mcp__ops-agent__open_pr')?.out);
     assert.match(out, why);
     assert.equal(s.g.requests.length, 0, 'no token is minted when the gate refuses');
   };
@@ -238,7 +238,7 @@ describe('the diff gate on real diffs', () => {
 });
 
 describe('a purchase inside a task', () => {
-  const buy: Step = { tool: 'mcp__gofer__ask_crow_to_buy', input: { request: 'get me squares.csv with 6 rows under 3 tUSDC, for the market slide' } };
+  const buy: Step = { tool: 'mcp__ops-agent__ask_crow_to_buy', input: { request: 'get me squares.csv with 6 rows under 3 tUSDC, for the market slide' } };
 
   it('posts the request as written after Crow\'s mention, reads Crow\'s answer in its own thread, and returns fixed fields', async () => {
     const s = await setup([buy, { final: 'Bought.' }]);
@@ -259,15 +259,15 @@ describe('a purchase inside a task', () => {
     const asked = s.slack.posts.find((p) => p.channel === PROC && !p.thread_ts)!;
     assert.deepEqual(s.slack.posts.filter((p) => p.channel === PROC && p.thread_ts === asked.ts), []);
     assert.equal(s.played.results[0]!.out.state, 'pending');
-    s.d.waiter!.accept(crowAnswer(asked.ts, [['job', `slack-${PROC}-${asked.ts}`], ['state', 'needs_approval'], ['amount', '3 tUSDC']], '<@U0X> <@U0GOFERBOT> Approval needed'));
+    s.d.waiter!.accept(crowAnswer(asked.ts, [['job', `slack-${PROC}-${asked.ts}`], ['state', 'needs_approval'], ['amount', '3 tUSDC']], '<@U0X> <@U0AGENTBOT> Approval needed'));
     assert.equal(s.slack.texts(OPS).at(-1), 'Crow: needs approval. An approver decides in #procurement.');
   });
 
   it('relays Crow\'s seller question to the member in the task thread, and tells the model not to ask again', async () => {
-    const s = await setup([{ tool: 'mcp__gofer__ask_crow_to_buy', input: { request: 'get me squares.csv with 6 rows from Acme Data under 3 tUSDC' } }, { final: 'Crow asked.' }]);
+    const s = await setup([{ tool: 'mcp__ops-agent__ask_crow_to_buy', input: { request: 'get me squares.csv with 6 rows from Acme Data under 3 tUSDC' } }, { final: 'Crow asked.' }]);
     const Q = 'I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them. Nothing is bought until then.';
     s.slack.onPost = (p) => {
-      if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_consent'], ['seller', 'Crow\'s test seller']], `<@U0GOFERBOT> ${Q}`)), 20);
+      if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_consent'], ['seller', 'Crow\'s test seller']], `<@U0AGENTBOT> ${Q}`)), 20);
     };
     await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
     const out = s.played.results[0]!.out;
@@ -275,17 +275,17 @@ describe('a purchase inside a task', () => {
     assert.equal(out.question, Q);
     assert.match(out.next, /Do not ask Crow again/);
     const ops = s.slack.texts(OPS).join('\n');
-    assert.ok(ops.includes(`Crow asks: "${Q.replace(/"/g, '"')}" <@${MEMBER}>, reply here with "@Gofer" and your answer`), ops);
+    assert.ok(ops.includes(`Crow asks: "${Q.replace(/"/g, '"')}" <@${MEMBER}>, reply here with "@Odin" and your answer`), ops);
     assert.equal(s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).length, 1);
   });
 
-  it('asks by task and scope: reads Crow\'s list, posts the lines it wrote, and reaches the approval with no budget asked (gofer#35)', async () => {
-    const LIST = '<@U0GOFERBOT> Approved tasks.\n```\ntask: squares\nseller: Crow\'s test seller\nfields: rows (a whole number from 3 to 50)\nmost: 3.00 tUSDC\n```';
-    const s = await setup([{ tool: 'mcp__gofer__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6' }, purpose: 'the market slide' } }, { final: 'Asked.' }]);
+  it('asks by task and scope: reads Crow\'s list, posts the lines it wrote, and reaches the approval with no budget asked (#35)', async () => {
+    const LIST = '<@U0AGENTBOT> Approved tasks.\n```\ntask: squares\nseller: Crow\'s test seller\nfields: rows (a whole number from 3 to 50)\nmost: 3.00 tUSDC\n```';
+    const s = await setup([{ tool: 'mcp__ops-agent__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6' }, purpose: 'the market slide' } }, { final: 'Asked.' }]);
     s.slack.onPost = (p) => {
       if (p.channel !== PROC || p.thread_ts) return;
       if (/ tasks$/.test(p.text)) setTimeout(() => s.d.waiter!.accept({ ...crowAnswer(p.ts, []), text: LIST }), 10);
-      else setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_approval'], ['amount', '2.5 tUSDC']], '<@U0X> Tap Approve purchase to hold 2.50 tUSDC for squares from Crow\'s test seller. Asked by <@U0GOFERBOT>.')), 10);
+      else setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_approval'], ['amount', '2.5 tUSDC']], '<@U0X> Tap Approve purchase to hold 2.50 tUSDC for squares from Crow\'s test seller. Asked by <@U0AGENTBOT>.')), 10);
     };
     await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
     const posts = s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).map((p) => p.text);
@@ -295,8 +295,8 @@ describe('a purchase inside a task', () => {
   });
 
   it('refuses a request off Crow\'s list locally, returns the list, posts no purchase and keeps the task\'s one request', async () => {
-    const LIST = '<@U0GOFERBOT> Approved tasks.\n```\ntask: squares\nseller: Crow\'s test seller\nfields: rows (a whole number from 3 to 50)\nmost: 3.00 tUSDC\n```';
-    const s = await setup([{ tool: 'mcp__gofer__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6', note: 'urgent' } } }, { tool: 'mcp__gofer__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6' } } }, { final: 'Asked.' }]);
+    const LIST = '<@U0AGENTBOT> Approved tasks.\n```\ntask: squares\nseller: Crow\'s test seller\nfields: rows (a whole number from 3 to 50)\nmost: 3.00 tUSDC\n```';
+    const s = await setup([{ tool: 'mcp__ops-agent__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6', note: 'urgent' } } }, { tool: 'mcp__ops-agent__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6' } } }, { final: 'Asked.' }]);
     (s.d.config.buy as any).waitSec = 1;
     s.slack.onPost = (p) => { if (p.channel === PROC && !p.thread_ts && / tasks$/.test(p.text)) setTimeout(() => s.d.waiter!.accept({ ...crowAnswer(p.ts, []), text: LIST }), 10); };
     await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
@@ -324,8 +324,8 @@ describe('a purchase inside a task', () => {
     const played = newPlayed();
     const d = deps(root, { slack, gh: g, gitBase: remote.gitBase, query: fakeQuery([buy, { final: 'x' }], played), config: cfg });
     await runTask(d, { ...info(), repo: cfg.repos.crow! }, new AbortController(), progress());
-    assert.ok(!(played.options!.allowedTools ?? []).includes('mcp__gofer__ask_crow_to_buy'));
-    assert.match(played.denied[0]!.why, /not one of Gofer's tools/);
+    assert.ok(!(played.options!.allowedTools ?? []).includes('mcp__ops-agent__ask_crow_to_buy'));
+    assert.match(played.denied[0]!.why, /not one of this agent's tools/);
     assert.equal(slack.posts.filter((p) => p.channel === PROC).length, 0);
     assert.deepEqual(g.requests.find((r) => r.path.endsWith('/access_tokens'))!.body, { repositories: ['crow'], permissions: { contents: 'read' } }, 'a private clone uses a read-only token');
   });
@@ -383,9 +383,9 @@ describe('git hardening', () => {
     const p = await clone(d.git, `${remote.gitBase}/rafaeldavid/crow.git`, 'main', join(root, 'w'));
     writeFileSync(join(p.workTree, 'x.md'), 'x\n');
     await stageAll(d.git, p);
-    await commit(d.git, p, { name: 'gofer[bot]', email: 'gofer[bot]@users.noreply.github.com' }, 'docs: add x\n');
+    await commit(d.git, p, { name: 'crow-odin[bot]', email: 'crow-odin[bot]@users.noreply.github.com' }, 'docs: add x\n');
     const { git } = await import('../src/git.ts');
     const log = await git(d.git, ['log', '-1', '--format=%an%n%B'], { paths: p });
-    assert.match(log, /^gofer\[bot\]\ndocs: add x\n\nSigned-off-by: gofer\[bot\] <gofer\[bot\]@users\.noreply\.github\.com>/);
+    assert.match(log, /^crow-odin\[bot\]\ndocs: add x\n\nSigned-off-by: crow-odin\[bot\] <crow-odin\[bot\]@users\.noreply\.github\.com>/);
   });
 });

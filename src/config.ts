@@ -40,6 +40,7 @@ export interface Limits {
 }
 
 export interface Config {
+  name: string;
   teamId: string;
   opsChannels: string[];
   members: string[];
@@ -59,12 +60,14 @@ export class ConfigError extends Error {}
 
 export const CROW_OWNERS = ['rafaeldavid', 'crow-direct'] as const;
 export const CROW_REPOS = ['crow', 'crow-ops-private'] as const;
+export const DEFAULT_NAME = 'Odin';
 const lower = (v: string) => v.toLowerCase();
 export const crowOwner = (owner: string): boolean => (CROW_OWNERS as readonly string[]).includes(lower(owner));
 export const sameOwner = (a: string, b: string): boolean => lower(a) === lower(b) || (crowOwner(a) && crowOwner(b));
 export const crowRepo = (owner: string, name: string): boolean => crowOwner(owner) && (CROW_REPOS as readonly string[]).includes(lower(name));
 export const crowFullName = (fullName: string): boolean => { const [owner, name, ...rest] = fullName.split('/'); return rest.length === 0 && !!owner && !!name && crowRepo(owner, name); };
 
+const AGENT_NAME = /^[A-Z][A-Za-z]{1,19}$/;
 const TEAM = /^T[A-Z0-9]{6,}$/;
 const CHANNEL = /^[CG][A-Z0-9]{6,}$/;
 const USER = /^[UW][A-Z0-9]{6,}$/;
@@ -101,9 +104,12 @@ const list = (v: unknown, name: string, re: RegExp, min = 1): string[] => {
 export function parseConfig(raw: unknown): Config {
   const c = raw as Record<string, any>;
   if (!c || typeof c !== 'object') fail('the file is not a JSON object');
+  const name = c.name === undefined ? DEFAULT_NAME : c.name;
+  if (typeof name !== 'string' || !AGENT_NAME.test(name)) fail('name must be 2 to 20 plain letters, the first a capital');
+  if (lower(name) === 'crow') fail('name must not be Crow, which is another agent');
   const teamId = str(c.teamId, 'teamId', TEAM);
   const opsChannels = list(c.opsChannels, 'opsChannels', CHANNEL);
-  if (Array.isArray(c.members) && c.members.some((m: unknown) => typeof m === 'string' && BOT.test(m))) fail('members must be people (U… IDs); a bot can never give Gofer a task');
+  if (Array.isArray(c.members) && c.members.some((m: unknown) => typeof m === 'string' && BOT.test(m))) fail('members must be people (U… IDs); a bot can never give this agent a task');
   const members = list(c.members, 'members', USER);
   if (!c.repos || typeof c.repos !== 'object') fail('repos is missing');
   const repos: Record<string, RepoConfig> = {};
@@ -111,15 +117,16 @@ export function parseConfig(raw: unknown): Config {
     str(key, 'a repos key', /^[a-z0-9-]{1,40}$/);
     if (typeof r?.public !== 'boolean') fail(`repos.${key}.public must be true or false`);
     repos[key] = { owner: str(r.owner, `repos.${key}.owner`, NAME), name: str(r.name, `repos.${key}.name`, NAME), base: str(r.base, `repos.${key}.base`, /^[A-Za-z0-9._/-]{1,100}$/), public: r.public };
-    if (!crowRepo(repos[key]!.owner, repos[key]!.name)) fail(`repos.${key} names ${repos[key]!.owner}/${repos[key]!.name}; Gofer works only on ${CROW_REPOS.join(' and ')}, owned by ${CROW_OWNERS.join(' or ')}, and never on its own repository`);
+    if (!crowRepo(repos[key]!.owner, repos[key]!.name)) fail(`repos.${key} names ${repos[key]!.owner}/${repos[key]!.name}; this agent works only on ${CROW_REPOS.join(' and ')}, owned by ${CROW_OWNERS.join(' or ')}, and never on its own repository`);
   }
   if (Object.keys(repos).length === 0) fail('repos must list at least one repository');
   const defaultRepo = str(c.defaultRepo, 'defaultRepo', /^[a-z0-9-]{1,40}$/);
   if (!Object.hasOwn(repos, defaultRepo)) fail('defaultRepo must be a key of repos');
+  const slug = `crow-${lower(name)}`;
   const github = {
     clientId: str(c.github?.clientId, 'github.clientId', /^(Iv[0-9a-zA-Z.]{4,40}|[0-9]{1,12})$/),
-    botName: str(c.github?.botName ?? 'gofer[bot]', 'github.botName', /^[a-z0-9-]{1,34}\[bot\]$/),
-    botEmail: str(c.github?.botEmail ?? 'gofer[bot]@users.noreply.github.com', 'github.botEmail', /^[0-9+]*[a-z0-9-]{1,34}\[bot\]@users\.noreply\.github\.com$/),
+    botName: str(c.github?.botName ?? `${slug}[bot]`, 'github.botName', /^[a-z0-9-]{1,34}\[bot\]$/),
+    botEmail: str(c.github?.botEmail ?? `${slug}[bot]@users.noreply.github.com`, 'github.botEmail', /^[0-9+]*[a-z0-9-]{1,34}\[bot\]@users\.noreply\.github\.com$/),
   };
   let buy: BuyConfig | null = null;
   if (c.buy) {
@@ -176,7 +183,7 @@ export function parseConfig(raw: unknown): Config {
   for (const m of Object.values(models)) if (m.maxCostCents > limits.maxCostCentsPerDay) fail('a model\'s maxCostCents must fit inside limits.maxCostCentsPerDay');
   const workersEnabled = c.workersEnabled === true;
   const linkAllowlist = list(c.linkAllowlist ?? ['github.com'], 'linkAllowlist', HOST);
-  return { teamId, opsChannels, members, repos, defaultRepo, github, buy, models, defaultModel, workers, workersEnabled, limits, linkAllowlist };
+  return { name, teamId, opsChannels, members, repos, defaultRepo, github, buy, models, defaultModel, workers, workersEnabled, limits, linkAllowlist };
 }
 
 export function assertPrivateFile(path: string, what: string): void {

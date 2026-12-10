@@ -7,10 +7,10 @@ import { State, takeLock } from '../src/log.ts';
 import { SlackApi } from '../src/slack.ts';
 import { runSocket } from '../src/socket.ts';
 import type { Progress } from '../src/task.ts';
-import { config, CROW_BOT, CROW_USER, crowAnswer, envelope, FakeSlack, GOFER_USER, MEMBER, OPS, PROC, tmp } from './helpers.ts';
+import { config, CROW_BOT, CROW_USER, crowAnswer, envelope, FakeSlack, AGENT_USER, MEMBER, OPS, PROC, tmp } from './helpers.ts';
 import { startStandIn } from './standin-slack.ts';
 
-const mention = (text: string, over: Record<string, unknown> = {}) => ({ type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${GOFER_USER}> ${text}`, ts: `${1764669600 + Math.floor(Math.random() * 1e6)}.000100`, ...over });
+const mention = (text: string, over: Record<string, unknown> = {}) => ({ type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${AGENT_USER}> ${text}`, ts: `${1764669600 + Math.floor(Math.random() * 1e6)}.000100`, ...over });
 
 function make(o: { runner?: Runner; cfg?: ReturnType<typeof config>; state?: State } = {}) {
   const c = o.cfg ?? config();
@@ -20,7 +20,7 @@ function make(o: { runner?: Runner; cfg?: ReturnType<typeof config>; state?: Sta
   const runner: Runner = o.runner ?? (async (t) => { runs.push({ id: t.id, text: t.text, repo: t.repo.name }); return rec(t.id); });
   const waiter = new BuyWaiter(c.buy!);
   const logs: string[] = [];
-  const intake = new Intake(c, slack, state, GOFER_USER, runner, waiter, (e) => logs.push(e));
+  const intake = new Intake(c, slack, state, AGENT_USER, runner, waiter, (e) => logs.push(e));
   return { intake, slack, state, runs, waiter, logs };
 }
 const rec = (id: string, cost = 0) => ({ task: id, member: MEMBER, repo: 'r', start: new Date().toISOString(), end: new Date().toISOString(), outcome: 'answer', model: 'm', alias: 'sonnet', models: {}, unexpected: [], turns: 1, durationMs: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: cost, pr: null });
@@ -159,7 +159,7 @@ describe('intake', () => {
   });
 });
 
-describe('relaying Crow\'s question and the member\'s reply (gofer#26)', () => {
+describe('relaying Crow\'s question and the member\'s reply (#26)', () => {
   const POST = '1764669700.000100';
   const JOB = `slack-${PROC}-${POST}`;
   const TASK_THREAD = '1764669000.000100';
@@ -167,7 +167,7 @@ describe('relaying Crow\'s question and the member\'s reply (gofer#26)', () => {
   const asked = () => {
     const m = make();
     m.waiter.watch(POST, { channel: OPS, thread: TASK_THREAD, member: MEMBER });
-    assert.equal(m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${GOFER_USER}> ${Q}`)), true);
+    assert.equal(m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${AGENT_USER}> ${Q}`)), true);
     return m;
   };
   const reply = (text: string, over: Record<string, unknown> = {}) => envelope(mention(text, { thread_ts: TASK_THREAD, ...over }));
@@ -186,20 +186,20 @@ describe('relaying Crow\'s question and the member\'s reply (gofer#26)', () => {
     assert.equal(late, 'released');
   });
 
-  it('passes "yes, but from Acme Data" on as written: Crow decides it is not consent, and Gofer relays Crow\'s answer', async () => {
+  it('passes "yes, but from Acme Data" on as written: Crow decides it is not consent, and the agent relays Crow\'s answer', async () => {
     const m = asked();
     const said: string[] = [];
     m.waiter.onLate(POST, (a) => said.push(`${a.state}: ${a.question ?? ''}`));
     await m.intake.onEnvelope(reply('yes, but from Acme Data'));
     assert.equal(toCrow(m).at(-1)!.text, `<@${CROW_USER}> yes, but from Acme Data`);
-    assert.equal(m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${GOFER_USER}> Not a yes, so nothing was bought. To buy squares from Crow's test seller, at most 3.00 tUSDC, reply with exactly "@Crow yes".`)), true);
+    assert.equal(m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${AGENT_USER}> Not a yes, so nothing was bought. To buy squares from Crow's test seller, at most 3.00 tUSDC, reply with exactly "@Crow yes".`)), true);
     assert.match(said.at(-1)!, /^needs_consent: Not a yes, so nothing was bought\./);
   });
 
   it('relays nothing from another member, nothing that fails the reply guard, and nothing after three replies', async () => {
     const m = asked();
     const cfg = config({ members: [MEMBER, 'U0OTHER0001'] });
-    const other = new Intake(cfg, m.slack, m.state, GOFER_USER, async (t) => rec(t.id), m.waiter, () => {});
+    const other = new Intake(cfg, m.slack, m.state, AGENT_USER, async (t) => rec(t.id), m.waiter, () => {});
     await other.onEnvelope(envelope(mention('yes', { thread_ts: TASK_THREAD, user: 'U0OTHER0001' })));
     assert.match(m.slack.texts(OPS).at(-1)!, /^Only <@U0EXAMPLE01>, who gave this task, can answer Crow's question\. Nothing was passed on\./);
     for (const t of ['approve', 'yes and 5 tUSDC', 'yes <!channel>', 'yes, pay 0xdeadbeef']) {
@@ -209,7 +209,7 @@ describe('relaying Crow\'s question and the member\'s reply (gofer#26)', () => {
     assert.equal(toCrow(m).length, 0);
     for (let i = 0; i < 3; i++) {
       await m.intake.onEnvelope(reply('maybe later'));
-      m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${GOFER_USER}> Not a yes.`));
+      m.waiter.accept(crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${AGENT_USER}> Not a yes.`));
     }
     assert.equal(toCrow(m).length, 3);
     await m.intake.onEnvelope(reply('yes'));
@@ -230,7 +230,7 @@ describe('relaying Crow\'s question and the member\'s reply (gofer#26)', () => {
   it('accepts a question only from Crow\'s bot, in the watched thread, for the watched job', () => {
     const m = make();
     m.waiter.watch(POST, { channel: OPS, thread: TASK_THREAD, member: MEMBER });
-    const q = crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${GOFER_USER}> ${Q}`);
+    const q = crowAnswer(POST, [['job', JOB], ['state', 'needs_consent']], `<@${AGENT_USER}> ${Q}`);
     assert.equal(m.waiter.accept({ ...q, bot_id: 'B0IMPOSTER' }), false);
     assert.equal(m.waiter.accept({ ...q, bot_id: undefined, app_id: undefined }), false);
     assert.equal(m.waiter.accept(crowAnswer(POST, [['job', 'slack-C0X-1.1'], ['state', 'needs_consent']], Q)), false);
@@ -240,7 +240,7 @@ describe('relaying Crow\'s question and the member\'s reply (gofer#26)', () => {
 
 describe('Socket Mode and the lock', () => {
   it('acknowledges an envelope and hands it to intake', async () => {
-    const s = await startStandIn({ botUserId: GOFER_USER, teamId: 'T0EXAMPLE01' });
+    const s = await startStandIn({ botUserId: AGENT_USER, teamId: 'T0EXAMPLE01' });
     const api = new SlackApi({ botToken: 'xoxb-test', appToken: 'xapp-test', base: s.base });
     const m = make();
     const stop = new AbortController();
@@ -258,7 +258,7 @@ describe('Socket Mode and the lock', () => {
   it('refuses a second instance on the same state folder', () => {
     const dir = tmp('lock');
     const release = takeLock(dir);
-    assert.throws(() => takeLock(dir), /another Gofer process/);
+    assert.throws(() => takeLock(dir), /another agent process/);
     release();
     takeLock(dir)();
   });

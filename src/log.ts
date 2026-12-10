@@ -114,7 +114,7 @@ export class State {
 }
 
 export function takeLock(dir: string): () => void {
-  const path = join(dir, 'gofer.lock');
+  const path = join(dir, 'ops-agent.lock');
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(path, 'wx', 0o600);
@@ -124,7 +124,7 @@ export function takeLock(dir: string): () => void {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       const pid = Number(readFileSync(path, 'utf8'));
-      if (Number.isInteger(pid) && pid > 0 && alive(pid)) throw new Error(`another Gofer process (pid ${pid}) holds ${path}; run one instance only`);
+      if (Number.isInteger(pid) && pid > 0 && alive(pid)) throw new Error(`another agent process (pid ${pid}) holds ${path}; run one instance only`);
       if (existsSync(path)) unlinkSync(path);
     }
   }

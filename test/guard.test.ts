@@ -25,7 +25,7 @@ describe('guard', () => {
   });
 
   it('denies every tool outside the list', () => {
-    for (const t of ['Bash', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'NotebookEdit', 'mcp__other__x', 'mcp__gofer__merge']) assert.match(String(d(t, {})), /not one of Gofer's tools/);
+    for (const t of ['Bash', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'NotebookEdit', 'mcp__other__x', 'mcp__ops-agent__merge']) assert.match(String(d(t, {})), /not one of this agent's tools/);
   });
 
   it('denies paths outside the clone: .., absolute, home, and through a symbolic link', () => {

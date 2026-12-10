@@ -23,56 +23,112 @@ git -C /srv/crow/holdback checkout --quiet --force --detach "$holdback"
 # shellcheck source=/dev/null
 . /srv/crow/holdback/infra/host/base.sh
 IN="$SRV/incoming"
+NAME=ops-agent
+HOME_DIR="/var/lib/$NAME"
+OLD=gofer
+OLD_HOME="/var/lib/$OLD"
 say "holdback at $holdback (the shared base)"
 
-[ -f "$IN/gofer.tar" ] || [ -d "$SRV/gofer" ] || die "no Gofer code: deploy.sh uploads gofer.tar"
-if [ -f "$IN/gofer.tar" ]; then
-  rm -rf "$SRV/gofer.next"
-  install -d -m 0755 "$SRV/gofer.next"
-  tar -xf "$IN/gofer.tar" -C "$SRV/gofer.next" --no-same-owner
-  [ -f "$SRV/gofer.next/src/main.ts" ] || die "the Gofer upload has no src/main.ts"
-  D="$SRV/gofer.next/deploy"
-else
-  D="$SRV/gofer/deploy"
+check_old_home() {
+  local p
+  for p in "$OLD_HOME" "$OLD_HOME/"{"$OLD","$NAME"}{"",/state,"/state/$OLD.log","/state/$NAME.log","/state/$OLD.lock"}; do
+    [ ! -L "$p" ] || die "$p is a symbolic link, so no state was moved"
+  done
+  if [ -e "$OLD_HOME/$OLD" ] && [ -e "$OLD_HOME/$NAME" ]; then die "both $OLD_HOME/$OLD and $OLD_HOME/$NAME exist, so no state was moved: keep the one with today's counts, move the other away, and deploy again"; fi
+  if [ -e "$HOME_DIR" ] && { [ -e "$OLD_HOME/$OLD" ] || [ -e "$OLD_HOME/$NAME" ]; }; then die "both $OLD_HOME and $HOME_DIR hold state, so no state was moved: keep the one with today's counts, move the other away, and deploy again"; fi
+}
+
+migrate() {
+  local u state
+  for u in "$OLD-mirror.timer" "$OLD-mirror.service" "$OLD.service"; do
+    [ -f "/etc/systemd/system/$u" ] || continue
+    systemctl disable --quiet "$u" 2>/dev/null || true
+    systemctl stop "$u" || die "could not stop $u, so nothing was moved"
+  done
+  if id -u "$OLD" >/dev/null 2>&1 && pgrep -u "$OLD" >/dev/null; then die "a process of the user $OLD still runs, so nothing was moved"; fi
+  check_old_home
+  if [ -d "$SRV/$OLD" ]; then
+    rm -rf "$SRV/$NAME.prev"
+    if [ -d "$SRV/$NAME" ]; then rm -rf "${SRV:?}/$OLD"; else mv -T "$SRV/$OLD" "$SRV/$NAME"; fi
+  fi
+  printf 'The ops agent lives in %s/%s. This file stops an installer from before the rename, so two agents never run.\n' "$SRV" "$NAME" > "$SRV/$OLD"
+  for u in "$OLD-mirror.timer" "$OLD-mirror.service" "$OLD.service"; do rm -f "/etc/systemd/system/$u"; done
+  systemctl daemon-reload
+  if id -u "$OLD" >/dev/null 2>&1 && ! id -u "$NAME" >/dev/null 2>&1; then usermod -l "$NAME" -d "$HOME_DIR" "$OLD"; say "the user $OLD is now $NAME"; fi
+  if getent group "$OLD" >/dev/null && ! getent group "$NAME" >/dev/null; then groupmod -n "$NAME" "$OLD"; fi
+  if [ -f "$ETC/$OLD-config.json" ] && [ ! -e "$ETC/$NAME-config.json" ]; then mv "$ETC/$OLD-config.json" "$ETC/$NAME-config.json"; fi
+  rm -rf "$SRV/$OLD.prev" "$SRV/$OLD.next" "$LIB/$OLD.refs"
+  if [ -d "$OLD_HOME" ] && [ ! -e "$HOME_DIR" ]; then
+    if [ -d "$OLD_HOME/$OLD" ]; then mv -T "$OLD_HOME/$OLD" "$OLD_HOME/$NAME"; fi
+    state="$OLD_HOME/$NAME/state"
+    if [ -f "$state/$OLD.log" ] && [ ! -e "$state/$NAME.log" ]; then mv -T "$state/$OLD.log" "$state/$NAME.log"; fi
+    rm -f "$state/$OLD.lock"
+    mv -T "$OLD_HOME" "$HOME_DIR"
+    say "state moved from $OLD_HOME to $HOME_DIR"
+  fi
+}
+
+if [ "$IN/$OLD.tar" -nt "$IN/$NAME.tar" ]; then
+  mv "$IN/$OLD.tar" "$IN/$NAME.tar"
+  [ ! -f "$IN/$OLD-commit" ] || mv "$IN/$OLD-commit" "$IN/$NAME-commit"
 fi
+if [ -f "$IN/$NAME.tar" ]; then
+  CODE="$SRV/$NAME.next"
+  rm -rf "$CODE"
+  install -d -m 0755 "$CODE"
+  tar -xf "$IN/$NAME.tar" -C "$CODE" --no-same-owner
+  [ -f "$CODE/src/main.ts" ] || die "the upload has no src/main.ts"
+else
+  CODE="$SRV/$NAME"
+  [ -d "$CODE" ] || die "no code: deploy.sh uploads $NAME.tar"
+fi
+D="$CODE/deploy"
+[ -f "$D/systemd/$NAME.service" ] || die "the code in $CODE is from before the rename of 2026-12-10"
+check_old_home
 
 host_dirs
-ensure_user gofer
-chmod 0700 /var/lib/gofer
 install_node
-[ "$(node --version | sed -E 's/^v([0-9]+).*/\1/')" = "$(tr -dc '0-9' < "${D%/deploy}/.nvmrc")" ] || die "the base pins Node $(node --version), not the major version in .nvmrc"
+[ "$(node --version | sed -E 's/^v([0-9]+).*/\1/')" = "$(tr -dc '0-9' < "$CODE/.nvmrc")" ] || die "the base pins Node $(node --version), not the major version in .nvmrc"
 node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=21)?0:1)' || die "Node $(node --version) is older than 22.21, which the proxy setting needs"
+if [ -f "$IN/config.json" ]; then
+  (cd "$CODE" && node --no-warnings --input-type=module -e 'const { parseConfig } = await import("./src/config.ts"); const { readFileSync } = await import("node:fs"); parseConfig(JSON.parse(readFileSync(process.argv[1], "utf8")));' "$IN/config.json") \
+    || die "the uploaded config does not pass the parser (the line above says why; the agent works only on crow and crow-ops-private)"
+fi
 install_op
 if ! command -v squid >/dev/null 2>&1; then apt-get install -y -q squid >/dev/null; fi
+squid -k parse -f "$D/squid.conf" >/dev/null 2>&1 || die "deploy/squid.conf does not parse"
+corepack enable
+
+if [ "$CODE" = "$SRV/$NAME.next" ]; then
+  (cd "$CODE" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile --ignore-scripts --prod --reporter=silent)
+  chown -R root:root "$CODE"
+  chmod -R go-w "$CODE"
+fi
+
+migrate
+ensure_user "$NAME"
+chmod 0700 "$HOME_DIR"
 install -m 0644 -o root -g root "$D/squid.conf" /etc/squid/squid.conf
-squid -k parse -f /etc/squid/squid.conf >/dev/null 2>&1 || die "deploy/squid.conf does not parse"
 systemctl enable --quiet squid
 systemctl restart squid
 say "egress proxy on 127.0.0.1:3128"
-corepack enable
 
-if [ -f "$IN/gofer.tar" ]; then
-  (cd "$SRV/gofer.next" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile --ignore-scripts --prod --reporter=silent)
-  chown -R root:root "$SRV/gofer.next"
-  chmod -R go-w "$SRV/gofer.next"
-  rm -rf "$SRV/gofer.prev"
-  [ ! -d "$SRV/gofer" ] || mv "$SRV/gofer" "$SRV/gofer.prev"
-  mv "$SRV/gofer.next" "$SRV/gofer"
-  D="$SRV/gofer/deploy"
-  say "Gofer at $(cat "$IN/gofer-commit" 2>/dev/null || echo 'an unknown commit')"
+if [ "$CODE" = "$SRV/$NAME.next" ]; then
+  rm -rf "$SRV/$NAME.prev"
+  [ ! -d "$SRV/$NAME" ] || mv "$SRV/$NAME" "$SRV/$NAME.prev"
+  mv "$CODE" "$SRV/$NAME"
+  D="$SRV/$NAME/deploy"
+  say "the ops agent at $(cat "$IN/$NAME-commit" 2>/dev/null || echo 'an unknown commit')"
 fi
-
 if [ -f "$IN/config.json" ]; then
-  (cd "$SRV/gofer" && node --no-warnings --input-type=module -e 'const { parseConfig } = await import("./src/config.ts"); const { readFileSync } = await import("node:fs"); parseConfig(JSON.parse(readFileSync(process.argv[1], "utf8")));' "$IN/config.json") \
-    || die "the uploaded config does not pass Gofer's parser (the line above says why; Gofer works only on crow and crow-ops-private)"
-  install -m 0640 -o root -g gofer "$IN/config.json" "$ETC/gofer-config.json"
+  install -m 0640 -o root -g "$NAME" "$IN/config.json" "$ETC/$NAME-config.json"
   say "config installed"
 fi
 
-install_host "$D/secrets.manifest" "$D/heartbeat.json" "$D/gofer.refs"
-install -m 0644 -o root -g root "$D"/systemd/gofer* /etc/systemd/system/
+install_host "$D/secrets.manifest" "$D/heartbeat.json" "$D/$NAME.refs"
+install -m 0644 -o root -g root "$D/systemd/$NAME"* /etc/systemd/system/
 rm -rf "${IN:?}"/*
 
-[ -f "$ETC/gofer-config.json" ] || { say "installed, not started: the config is missing (deploy.sh uploads it)"; systemctl daemon-reload; exit 0; }
-host_start gofer.service gofer-mirror.timer
-say "logs: journalctl -u gofer -f"
+[ -f "$ETC/$NAME-config.json" ] || { say "installed, not started: the config is missing (deploy.sh uploads it)"; systemctl daemon-reload; exit 0; }
+host_start "$NAME.service" "$NAME-mirror.timer"
+say "logs: journalctl -u $NAME -f"

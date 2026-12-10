@@ -1,5 +1,5 @@
 [Unit]
-Description=Gofer: fetch the repository mirrors every 10 min
+Description=Ops agent: fetch the repository mirrors every 10 min
 
 [Timer]
 OnBootSec=2min

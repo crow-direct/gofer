@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
@@ -12,36 +12,43 @@ import { SlackApi } from './slack.ts';
 import { runSocket } from './socket.ts';
 import { runTask } from './task.ts';
 
-export const OWN_ENV = ['GOFER_SLACK_BOT_TOKEN', 'GOFER_SLACK_APP_TOKEN', 'GOFER_ANTHROPIC_API_KEY', 'GOFER_GITHUB_APP_KEY_FILE'] as const;
+export const OWN_ENV = ['OPS_AGENT_SLACK_BOT_TOKEN', 'OPS_AGENT_SLACK_APP_TOKEN', 'OPS_AGENT_ANTHROPIC_API_KEY', 'OPS_AGENT_GITHUB_APP_KEY_FILE'] as const;
 
 export interface Secrets { botToken: string; appToken: string; anthropicKey: string; keyFile: string }
 
 export function startChecks(env: NodeJS.ProcessEnv): Secrets {
   const problems: string[] = [];
   const get = (k: string) => env[k] ?? '';
-  if (!get('GOFER_SLACK_BOT_TOKEN').startsWith('xoxb-')) problems.push('GOFER_SLACK_BOT_TOKEN is missing or is not a bot token');
-  if (!get('GOFER_SLACK_APP_TOKEN').startsWith('xapp-')) problems.push('GOFER_SLACK_APP_TOKEN is missing or is not an app-level token');
-  if (!get('GOFER_ANTHROPIC_API_KEY').startsWith('sk-ant-')) problems.push('GOFER_ANTHROPIC_API_KEY is missing or is not an Anthropic API key');
-  if (!get('GOFER_GITHUB_APP_KEY_FILE')) problems.push('GOFER_GITHUB_APP_KEY_FILE is missing');
+  if (!get('OPS_AGENT_SLACK_BOT_TOKEN').startsWith('xoxb-')) problems.push('OPS_AGENT_SLACK_BOT_TOKEN is missing or is not a bot token');
+  if (!get('OPS_AGENT_SLACK_APP_TOKEN').startsWith('xapp-')) problems.push('OPS_AGENT_SLACK_APP_TOKEN is missing or is not an app-level token');
+  if (!get('OPS_AGENT_ANTHROPIC_API_KEY').startsWith('sk-ant-')) problems.push('OPS_AGENT_ANTHROPIC_API_KEY is missing or is not an Anthropic API key');
+  if (!get('OPS_AGENT_GITHUB_APP_KEY_FILE')) problems.push('OPS_AGENT_GITHUB_APP_KEY_FILE is missing');
   const foreign = Object.keys(env).filter((k) => !(OWN_ENV as readonly string[]).includes(k) && /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|MNEMONIC|SEED)/i.test(k));
-  if (foreign.length) problems.push(`the environment holds other secrets (${foreign.sort().join(', ')}); start Gofer with env -i and its own env file only`);
-  if (problems.length) throw new Error(`Gofer will not start:\n- ${problems.join('\n- ')}`);
-  return { botToken: get('GOFER_SLACK_BOT_TOKEN'), appToken: get('GOFER_SLACK_APP_TOKEN'), anthropicKey: get('GOFER_ANTHROPIC_API_KEY'), keyFile: get('GOFER_GITHUB_APP_KEY_FILE') };
+  if (foreign.length) problems.push(`the environment holds other secrets (${foreign.sort().join(', ')}); start the agent with env -i and its own env file only`);
+  if (problems.length) throw new Error(`The agent will not start:\n- ${problems.join('\n- ')}`);
+  return { botToken: get('OPS_AGENT_SLACK_BOT_TOKEN'), appToken: get('OPS_AGENT_SLACK_APP_TOKEN'), anthropicKey: get('OPS_AGENT_ANTHROPIC_API_KEY'), keyFile: get('OPS_AGENT_GITHUB_APP_KEY_FILE') };
 }
 
 function args(argv: string[]) {
   const command = argv[0] ?? '';
   const at = argv.indexOf('--config');
-  const config = at >= 0 ? argv[at + 1] ?? '' : join(homedir(), 'gofer', 'config.json');
+  const config = at >= 0 ? argv[at + 1] ?? '' : join(homedir(), 'ops-agent', 'config.json');
   const ask = argv.indexOf('--ask');
   return { command, config, ask: ask >= 0 ? argv[ask + 1] ?? '' : '' };
+}
+
+export function agentRoot(home: string): string {
+  const root = join(home, 'ops-agent');
+  const old = join(home, 'gofer');
+  if (!existsSync(join(root, 'state')) && existsSync(join(old, 'state'))) throw new Error(`the agent's state is still in ${old}. Stop the old agent and move its state to ${join(root, 'state')}, so the day's limits are kept`);
+  return root;
 }
 
 function setup(configPath: string) {
   const config = readConfig(configPath);
   const secrets = startChecks(process.env);
   assertPrivateFile(secrets.keyFile, 'the GitHub App key');
-  const root = join(homedir(), 'gofer');
+  const root = agentRoot(homedir());
   const dirs = { root, state: join(root, 'state'), work: join(root, 'work'), home: join(root, 'home'), claudeConfig: join(root, 'claude-config'), mirrors: join(root, 'mirrors') };
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true, mode: 0o700 });
   const slack = new SlackApi({ botToken: secrets.botToken, appToken: secrets.appToken });
@@ -99,7 +106,7 @@ async function check(configPath: string): Promise<void> {
   const { config, slack, github } = setup(configPath);
   const me = await slack.authTest();
   if (me.teamId !== config.teamId) throw new Error(`the Slack token belongs to workspace ${me.teamId}, not ${config.teamId}`);
-  console.log(`Slack: workspace ${me.teamId}, Gofer's bot user ${me.userId}, bot ID ${me.botId}. Crow's requesters list needs the bot ID.`);
+  console.log(`Slack: workspace ${me.teamId}, ${config.name}'s bot user ${me.userId}, bot ID ${me.botId}. Crow's requesters list needs the bot ID.`);
   const installs = await github.installations();
   if (installs.length === 0) console.log('GitHub: the App has no installation. Install it on the repositories of the config.');
   for (const i of installs) {
@@ -108,9 +115,9 @@ async function check(configPath: string): Promise<void> {
     const repos = await github.withToken(repo.owner, repo.name, { metadata: 'read' }, (t) => github.repositories(t));
     console.log(`GitHub: installed on ${i.account}; this token reaches ${repos.join(', ') || 'no repository'}.`);
     const outside = repos.filter((r) => !crowFullName(r));
-    if (outside.length) console.log(`GitHub: the installation also reaches ${outside.join(', ')}. Gofer works only on ${CROW_REPOS.join(' and ')}: take the others off the App's installation.`);
+    if (outside.length) console.log(`GitHub: the installation also reaches ${outside.join(', ')}. ${config.name} works only on ${CROW_REPOS.join(' and ')}: take the others off the App's installation.`);
   }
-  console.log(`Secrets: the four GOFER_ values are present (values not shown). Buy tool: ${config.buy ? `on, channel ${config.buy.channel}` : 'off'}.`);
+  console.log(`Secrets: the four OPS_AGENT_ values are present (values not shown). Buy tool: ${config.buy ? `on, channel ${config.buy.channel}` : 'off'}.`);
 }
 
 async function pair(configPath: string, ask: string): Promise<void> {
@@ -120,9 +127,9 @@ async function pair(configPath: string, ask: string): Promise<void> {
   const buy = config.buy;
   const me = await slack.authTest();
   const stop = new AbortController();
-  const ts = await slack.post({ channel: buy.channel, text: 'Gofer pairing check: one thread command follows. Nothing is bought.' });
+  const ts = await slack.post({ channel: buy.channel, text: `${config.name} pairing check: one thread command follows. Nothing is bought.` });
   const done = new Promise<void>((ok) => {
-    const t = setTimeout(() => { console.log('No answer from Crow within 60 s. Check that Crow lists Gofer\'s bot ID in requesters and that both apps are in the channel.'); ok(); }, 60_000);
+    const t = setTimeout(() => { console.log(`No answer from Crow within 60 s. Check that Crow lists ${config.name}'s bot ID in requesters and that both apps are in the channel.`); ok(); }, 60_000);
     void runSocket(slack, async (env) => {
       const e = env?.payload?.event;
       if (e?.type === 'app_mention' && e.channel === buy.channel && e.thread_ts === ts && e.user !== me.userId) {
@@ -142,7 +149,7 @@ async function run(configPath: string): Promise<void> {
   const { config, secrets, dirs, slack, github, git, proxy } = setup(configPath);
   const release = takeLock(dirs.state);
   process.on('exit', release);
-  const log = makeLogger(join(dirs.state, 'gofer.log'));
+  const log = makeLogger(join(dirs.state, 'ops-agent.log'));
   const me = await slack.authTest();
   if (me.teamId !== config.teamId) throw new Error(`the Slack token belongs to workspace ${me.teamId}, not ${config.teamId}`);
   const state = new State(dirs.state);
@@ -151,8 +158,8 @@ async function run(configPath: string): Promise<void> {
   const intake = new Intake(config, slack, state, me.userId, (t, abort, p) => runTask(deps, t, abort, p), waiter, log);
   await intake.noticeRestart();
   const stop = new AbortController();
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { log('gofer.stopping', { signal: sig }); stop.abort(); });
-  log('gofer.started', { bot: me.userId, repos: Object.keys(config.repos), channels: config.opsChannels });
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { log('agent.stopping', { signal: sig }); stop.abort(); });
+  log('agent.started', { name: config.name, bot: me.userId, repos: Object.keys(config.repos), channels: config.opsChannels });
   await runSocket(slack, (env) => intake.onEnvelope(env), { signal: stop.signal, log: (l) => log('socket', { line: l }) });
   release();
 }

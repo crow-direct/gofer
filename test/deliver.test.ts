@@ -10,7 +10,7 @@ import { deliverToPr, deliveryLine, safeFileName } from '../src/deliver.ts';
 import { gate } from '../src/gate.ts';
 import { slackFileUrl } from '../src/slack.ts';
 import { runTask, type Progress } from '../src/task.ts';
-import { bareRemote, config, CROW_BOT, CROW_USER, crowAnswer, deps, FakeSlack, fakeQuery, GOFER_USER, MEMBER, newPlayed, OPS, PROC, startGitHub, taskInfo, tmp, type GhStandIn, type Step } from './helpers.ts';
+import { bareRemote, config, CROW_BOT, CROW_USER, crowAnswer, deps, FakeSlack, fakeQuery, AGENT_USER, MEMBER, newPlayed, OPS, PROC, startGitHub, taskInfo, tmp, type GhStandIn, type Step } from './helpers.ts';
 
 type J = any;
 const gh: GhStandIn[] = [];
@@ -61,7 +61,7 @@ describe('a file Crow delivers goes into a draft pull request, host-side', () =>
     const pull = pulls(s.g)[0]!;
     assert.equal(pull.body.draft, true);
     assert.equal(pull.body.title, `chore(purchases): add the work delivered for deal ${DEAL.slice(0, 10)}`);
-    assert.match(pull.body.body, /^> Written by Gofer/);
+    assert.match(pull.body.body, /^> Written by Odin/);
     assert.match(pull.body.body, /No model read or wrote this change/);
     assert.deepEqual(s.slack.downloads, [`https://files.slack.com/files-pri/T0EXAMPLE01-${FILE}/download/security-review.json`]);
     assert.match(String(deliveryLine(out)), /^Crow's delivered work is in draft PR 913: https:\/\/github\.com\/rafaeldavid\/crow\/pull\/913\./);
@@ -155,7 +155,7 @@ describe('Slack file addresses and names', () => {
 });
 
 describe('a purchase delivered after the task ended', () => {
-  const buy: Step = { tool: 'mcp__gofer__ask_crow_to_buy', input: { request: 'a security review of two code diffs, at most 2044 tUSDC' } };
+  const buy: Step = { tool: 'mcp__ops-agent__ask_crow_to_buy', input: { request: 'a security review of two code diffs, at most 2044 tUSDC' } };
   it('allows a price as high as the config allows, then puts the late delivered file into a draft PR and says so in the ops thread', async () => {
     const s = await setup(on({ maxPricePerRequest: '2044000000', waitSec: 10 }));
     s.d.config.buy!.waitSec = 1;
@@ -167,22 +167,22 @@ describe('a purchase delivered after the task ended', () => {
     offer(s.slack, REPORT);
     const rows: Array<[string, string]> = [['job', `slack-${PROC}-${asked.ts}`], ['state', 'released'], ['amount', '2043.5 tUSDC'], ['work', `${REPORT.length} bytes, SHA-256 ${sha(REPORT)}`], ['deal', DEAL]];
     assert.equal(s.d.waiter!.accept({ ...crowAnswer(asked.ts, rows), bot_id: 'B0IMPOSTER', files: [{ id: FILE }] }), false, 'another bot is ignored');
-    assert.equal(s.d.waiter!.accept(crowAnswer(asked.ts, rows, `<@${GOFER_USER}> Delivered and paid.`, { files: [{ id: FILE }], ts: '1764669605.000200' })), true);
+    assert.equal(s.d.waiter!.accept(crowAnswer(asked.ts, rows, `<@${AGENT_USER}> Delivered and paid.`, { files: [{ id: FILE }], ts: '1764669605.000200' })), true);
     const end = Date.now() + 20_000;
     while (!s.slack.texts(OPS).some((x) => /draft PR 913/.test(x))) { if (Date.now() > end) throw new Error(`no PR line: ${JSON.stringify([s.slack.texts(OPS), s.logs])}`); await new Promise((r) => setTimeout(r, 25)); }
     assert.ok(s.slack.texts(OPS).includes('Crow: delivered and paid, 2043.50 tUSDC.'));
     assert.equal(pulls(s.g).length, 1);
-    assert.equal(s.d.waiter!.accept(crowAnswer(asked.ts, rows, `<@${GOFER_USER}> Delivered and paid.`, { files: [{ id: FILE }], ts: '1764669605.000200' })), false, 'the same message twice is ignored');
+    assert.equal(s.d.waiter!.accept(crowAnswer(asked.ts, rows, `<@${AGENT_USER}> Delivered and paid.`, { files: [{ id: FILE }], ts: '1764669605.000200' })), false, 'the same message twice is ignored');
   });
 });
 
 describe('ask_crow', () => {
-  const ask = (request: string): Step => ({ tool: 'mcp__gofer__ask_crow', input: { request } });
+  const ask = (request: string): Step => ({ tool: 'mcp__ops-agent__ask_crow', input: { request } });
 
   it('posts the plain request with the task reference, returns the thread link, and approves nothing', async () => {
     const s = await setup();
     s.d.config.buy!.waitSec = 10;
-    s.slack.onPost = (p) => { if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept({ ...crowAnswer(p.ts, []), text: '<@U0GOFERBOT> Vault change to approve.' }), 20); };
+    s.slack.onPost = (p) => { if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept({ ...crowAnswer(p.ts, []), text: '<@U0AGENTBOT> Vault change to approve.' }), 20); };
     s.d.query = fakeQuery([ask('add the seller pilot-scan-1 to the vault'), { final: 'Asked.' }], s.played);
     await runTask(s.d, taskInfo(s.d.config, { text: 'add pilot-scan-1 to the vault' }), new AbortController(), progress());
     const asked = s.slack.posts.filter((p) => p.channel === PROC);
@@ -235,7 +235,7 @@ describe('ask_crow', () => {
       const t = { ...taskInfo(s.d.config), ...(what.includes('unlisted') ? { member: 'U0STRANGER' } : {}) };
       await runTask(s.d, t, new AbortController(), progress());
       assert.ok(s.played.options);
-      assert.ok(!(s.played.options.allowedTools ?? []).includes('mcp__gofer__ask_crow'));
+      assert.ok(!(s.played.options.allowedTools ?? []).includes('mcp__ops-agent__ask_crow'));
       assert.equal(s.slack.posts.filter((p) => p.channel === PROC).length, 0);
     });
   }
@@ -336,22 +336,22 @@ describe('review fixes: private README, gate cost, one delivery per watch, downl
 });
 
 describe('only a purchase counts against the purchase limits', () => {
-  const buyStep = (request = 'squares.csv with 6 rows, at most 3 tUSDC'): Step => ({ tool: 'mcp__gofer__ask_crow_to_buy', input: { request } });
-  const askStep = (request: string): Step => ({ tool: 'mcp__gofer__ask_crow', input: { request } });
+  const buyStep = (request = 'squares.csv with 6 rows, at most 3 tUSDC'): Step => ({ tool: 'mcp__ops-agent__ask_crow_to_buy', input: { request } });
+  const askStep = (request: string): Step => ({ tool: 'mcp__ops-agent__ask_crow', input: { request } });
 
   it('(a) a buy, the member\'s relayed consent yes and the release are one purchase with maxPerTask 1', async () => {
     const { Intake } = await import('../src/intake.ts');
     const s = await setup(on({ maxPerTask: 1 }));
     s.d.config.buy!.waitSec = 10;
-    s.slack.onPost = (p) => { if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_consent']], `<@${GOFER_USER}> I buy squares only from Crow's test seller. Reply "@Crow yes" in this thread to buy from them.`)), 20); };
+    s.slack.onPost = (p) => { if (p.channel === PROC && !p.thread_ts) setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_consent']], `<@${AGENT_USER}> I buy squares only from Crow's test seller. Reply "@Crow yes" in this thread to buy from them.`)), 20); };
     s.d.query = fakeQuery([buyStep(), { final: 'Crow asked a question.' }], s.played);
     const t = taskInfo(s.d.config);
     await runTask(s.d, t, new AbortController(), progress());
     assert.equal(s.played.results[0]!.out.state, 'needs_consent');
     const asked = s.slack.posts.find((p) => p.channel === PROC && !p.thread_ts)!;
     s.slack.onPost = null;
-    const intake = new Intake(s.d.config, s.slack, s.d.state, GOFER_USER, async () => { throw new Error('no task expected'); }, s.d.waiter, () => {});
-    await intake.onEnvelope({ type: 'events_api', payload: { team_id: 'T0EXAMPLE01', event_id: 'EvYes1', event: { type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${GOFER_USER}> yes`, ts: '1764669900.000100', thread_ts: t.thread } } });
+    const intake = new Intake(s.d.config, s.slack, s.d.state, AGENT_USER, async () => { throw new Error('no task expected'); }, s.d.waiter, () => {});
+    await intake.onEnvelope({ type: 'events_api', payload: { team_id: 'T0EXAMPLE01', event_id: 'EvYes1', event: { type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${AGENT_USER}> yes`, ts: '1764669900.000100', thread_ts: t.thread } } });
     const yes = s.slack.posts.find((p) => p.channel === PROC && p.thread_ts === asked.ts)!;
     assert.equal(yes.text, `<@${CROW_USER}> yes`, 'the yes is relayed, not refused');
     assert.equal(s.d.waiter!.accept(crowAnswer(asked.ts, [['job', `slack-${PROC}-${yes.ts}`], ['state', 'released'], ['amount', '2.5 tUSDC']])), true);
