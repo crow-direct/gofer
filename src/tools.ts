@@ -1,6 +1,6 @@
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { checkAsk, checkRequest, requestText, type BuyAnswer, type BuyWaiter, type Delivery } from './buy.ts';
+import { checkAsk, checkRequest, parseTasks, requestText, taskRequest, type BuyAnswer, type BuyWaiter, type CrowTask, type Delivery } from './buy.ts';
 import { basename, join } from 'node:path';
 import type { BuyConfig, Config, ModelConfig, RepoConfig } from './config.ts';
 import { gate, type GateResult } from './gate.ts';
@@ -224,15 +224,49 @@ function readTool(ctx: ToolContext) {
   });
 }
 
+const TASKS_CACHE_MS = 600_000;
+const taskCache = new WeakMap<BuyWaiter, { at: number; tasks: CrowTask[] }>();
+
+export async function crowTasks(ctx: Pick<ToolContext, 'slack' | 'signal' | 'log' | 'task'>, buy: BuyConfig, waiter: BuyWaiter, now = Date.now()): Promise<CrowTask[] | null> {
+  const held = taskCache.get(waiter);
+  if (held && now - held.at < TASKS_CACHE_MS) return held.tasks;
+  const ts = await ctx.slack.post({ channel: buy.channel, text: `<@${buy.crowBotUserId}> tasks` });
+  waiter.watch(ts, undefined, { kind: 'tasks' });
+  await waiter.wait(ts, Math.min(buy.waitSec, 60) * 1000, ctx.signal);
+  const text = waiter.textOf(ts);
+  const tasks = text === undefined ? [] : parseTasks(text, buy.token.decimals);
+  ctx.log('buy.tasks', { task: ctx.task.id, read: tasks.length });
+  if (!tasks.length) return null;
+  taskCache.set(waiter, { at: now, tasks });
+  return tasks;
+}
+
 function buyTool(ctx: ToolContext, buy: BuyConfig, waiter: BuyWaiter) {
-  return tool('ask_crow_to_buy', `Pass one purchase request to Crow, the company's purchasing agent, in #procurement. First read how Crow wants to be asked, in Crow's own docs: apps/slack-app/README.md in the crow repository (read_repo_file). Write the request the way those docs say, in plain words or lines, without mentioning Crow: Gofer adds the mention. Name the most to pay in ${buy.token.symbol}, at most ${units(buy.maxPricePerRequest, buy.token.decimals)} ${buy.token.symbol}. Crow's rules, vault and approvers decide; this is only a request. One request per task.`, {
-    request: z.string().min(3).max(600),
+  return tool('ask_crow_to_buy', `Pass one purchase request to Crow, the company's purchasing agent, in #procurement. For anything on Crow's approved task list, give task and scope: the task ID and every field of its scope, as plain values; Gofer reads Crow's list, checks the request against it, and writes the lines itself. Add purpose for any note; never put a note anywhere else. Leave budget out: Gofer asks at the task's most, or at its own limit of ${units(buy.maxPricePerRequest, buy.token.decimals)} ${buy.token.symbol} if that is lower. If Gofer refuses, it returns Crow's list: fix the request and call again. Only for something not on the list, give request instead, in plain words, with the most to pay in ${buy.token.symbol}. Never ask the member for a budget. Crow's rules, vault and approvers decide; this is only a request. One request per task.`, {
+    task: z.string().min(1).max(41).optional(),
+    scope: z.record(z.string().min(1).max(41), z.string().max(200)).optional(),
+    purpose: z.string().min(3).max(300).optional(),
+    budget: z.string().min(1).max(20).optional(),
+    request: z.string().min(3).max(600).optional(),
   }, async (a) => {
     if (!ctx.config.members.includes(ctx.task.member)) return reply({ error: 'the task was not started by a listed member' }, true);
     if (ctx.signal.aborted) return reply({ error: 'Refused: the task was stopped. Nothing was asked.' }, true);
-    const checked = checkRequest(buy, a, ctx.state.purchases(ctx.task.id));
-    if ('refused' in checked) return reply({ error: `Refused: ${checked.refused}. Nothing was asked.` }, true);
-    const text = requestText(buy, a);
+    if ((a.task === undefined) === (a.request === undefined)) return reply({ error: 'Refused: give task and scope for an approved task, or request for anything else, not both. Nothing was asked.' }, true);
+    let text: string;
+    let checked: { most: string };
+    if (a.task !== undefined) {
+      const tasks = await crowTasks(ctx, buy, waiter);
+      if (!tasks) return reply({ error: 'Refused: Crow\'s approved task list could not be read. Nothing was asked.' }, true);
+      const built = taskRequest(buy, { task: a.task, scope: a.scope ?? {}, purpose: a.purpose, budget: a.budget }, tasks, ctx.state.purchases(ctx.task.id));
+      if ('refused' in built) return reply({ error: `Refused: ${built.refused}. Nothing was asked.`, tasks: tasks.map((t) => ({ task: t.task, seller: t.seller, fields: t.fields, most: `${units(t.most, buy.token.decimals)} ${buy.token.symbol}` })) }, true);
+      text = `<@${buy.crowBotUserId}> ${built.lines}`;
+      checked = built;
+    } else {
+      const plain = checkRequest(buy, { request: a.request! }, ctx.state.purchases(ctx.task.id));
+      if ('refused' in plain) return reply({ error: `Refused: ${plain.refused}. Nothing was asked.` }, true);
+      text = requestText(buy, { request: a.request! });
+      checked = plain;
+    }
     ctx.state.countPurchase(ctx.task.id);
     const ts = await ctx.slack.post({ channel: buy.channel, text });
     let link: string | null = null;
