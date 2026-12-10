@@ -71,8 +71,6 @@ export function addedByPath(patch: string): Array<{ path: string | null; line: s
   return out;
 }
 
-export const longLineOutside = (patch: string, exempt: string | null): boolean => addedByPath(patch).some((a) => a.line.length > MAX_LINE && (exempt === null || a.path !== exempt));
-
 const MARKUP_FILE = /\.(?:html?|xhtml|svg|xml|md|markdown|mdx|rst|adoc)$/i;
 
 export function gate(i: GateInput): GateResult {
