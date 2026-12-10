@@ -1,0 +1,4 @@
+OPS_AGENT_SLACK_BOT_TOKEN=op://crow-gofer/gofer-slack-bot/credential
+OPS_AGENT_SLACK_APP_TOKEN=op://crow-gofer/gofer-slack-app/credential
+OPS_AGENT_ANTHROPIC_API_KEY=op://crow-gofer/gofer-anthropic/credential
+OPS_AGENT_GITHUB_APP_KEY_FILE=/run/crow/ops-agent/github-app.pem

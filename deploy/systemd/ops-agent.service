@@ -1,5 +1,5 @@
 [Unit]
-Description=Gofer, Crow's ops agent
+Description=Crow's ops agent
 Requires=crow-secrets.service squid.service
 After=crow-secrets.service squid.service network-online.target
 Wants=network-online.target
@@ -7,19 +7,19 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-User=gofer
-Group=gofer
-EnvironmentFile=/run/crow/gofer/gofer.env
+User=ops-agent
+Group=ops-agent
+EnvironmentFile=/run/crow/ops-agent/ops-agent.env
 Environment=HTTPS_PROXY=http://127.0.0.1:3128
 Environment=NODE_USE_ENV_PROXY=1
 Environment=NODE_NO_WARNINGS=1
-WorkingDirectory=/srv/crow/gofer
-ExecStart=/usr/local/bin/node /srv/crow/gofer/src/main.ts run --config /etc/crow/gofer-config.json
+WorkingDirectory=/srv/crow/ops-agent
+ExecStart=/usr/local/bin/node /srv/crow/ops-agent/src/main.ts run --config /etc/crow/ops-agent-config.json
 Restart=always
 RestartSec=10
 
 ProtectSystem=strict
-ReadWritePaths=/var/lib/gofer
+ReadWritePaths=/var/lib/ops-agent
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

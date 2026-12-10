@@ -24,12 +24,12 @@ export function safeFileName(name: string): string {
   return s;
 }
 
-export function deliveryReadme(o: { task: TaskInfo; jobId: string | null; deal: string | null; amount: string | null; work: Work; file: string; thread: string | null }): string {
+export function deliveryReadme(o: { name: string; task: TaskInfo; jobId: string | null; deal: string | null; amount: string | null; work: Work; file: string; thread: string | null }): string {
   const open = !o.task.repo.public;
   return [
     `# ${o.deal ? `Purchase ${o.deal}` : `Delivery for task ${o.task.id}`}`,
     '',
-    `Crow posted this file for Gofer task ${o.task.id}${open ? `, which Slack member ${o.task.member} started` : ''}. Gofer's host downloaded it from the request thread and committed its exact bytes. No model read or changed it.`,
+    `Crow posted this file for ${o.name} task ${o.task.id}${open ? `, which Slack member ${o.task.member} started` : ''}. ${o.name}'s host downloaded it from the request thread and committed its exact bytes. No model read or changed it.`,
     '',
     ...(open && o.jobId ? [`- Job: ${o.jobId}`] : []),
     ...(o.deal ? [`- Deal: ${o.deal}`] : []),
@@ -43,9 +43,9 @@ export function deliveryReadme(o: { task: TaskInfo; jobId: string | null; deal: 
   ].join('\n');
 }
 
-export function deliveryBody(o: { task: TaskInfo; folder: string; work: Work; file: string; paths: string[]; newHosts: string[] }): string {
+export function deliveryBody(o: { name: string; task: TaskInfo; folder: string; work: Work; file: string; paths: string[]; newHosts: string[] }): string {
   return [
-    `> Written by Gofer, Crow's ops agent (a GitHub App, not a person), for ${o.task.repo.public ? '' : `Slack member ${o.task.member} in `}task ${o.task.id}. No model read or wrote this change: the host committed the exact bytes Crow delivered. A maintainer reviews and merges; the agent never does.`,
+    `> Written by ${o.name}, Crow's ops agent (a GitHub App, not a person), for ${o.task.repo.public ? '' : `Slack member ${o.task.member} in `}task ${o.task.id}. No model read or wrote this change: the host committed the exact bytes Crow delivered. A maintainer reviews and merges; the agent never does.`,
     `> Changed paths: ${o.paths.map((p) => `\`${p}\``).join(', ')}.`,
     `> New link hosts in the diff: ${o.newHosts.length ? o.newHosts.join(', ') : 'none'}.`,
     '',
@@ -107,7 +107,7 @@ async function deliverOnce(d: DeliverDeps, t: TaskInfo, x: Delivery, thread: str
   const tag = x.deal ? x.deal.slice(2, 14) : x.ts.replace('.', '');
   const folder = x.deal ? `purchases/${x.deal}` : `deliveries/${t.id}-${x.ts.replace('.', '')}`;
   const rel = `${folder}/${file}`;
-  if (!DELIVERY_FILE.test(rel)) return refuse('the file name is not one Gofer can write');
+  if (!DELIVERY_FILE.test(rel)) return refuse('the file name is not one this agent can write');
   const dir = join(d.dirs.work, `${t.id}-delivery-${tag}`);
   const mirror = join(d.dirs.mirrors, t.repo.owner, `${t.repo.name}.git`);
   const url = `${d.gitBase}/${t.repo.owner}/${t.repo.name}.git`;
@@ -123,7 +123,7 @@ async function deliverOnce(d: DeliverDeps, t: TaskInfo, x: Delivery, thread: str
     mkdirSync(join(paths.workTree, folder), { recursive: true });
     writeFileSync(join(paths.workTree, rel), bytes, { flag: 'wx' });
     const amount = x.amountBaseUnits ? `${units(x.amountBaseUnits, buy.token.decimals)} ${buy.token.symbol}` : null;
-    writeFileSync(join(paths.workTree, folder, 'README.md'), deliveryReadme({ task: t, jobId: x.jobId && /^[A-Za-z0-9._:-]{1,120}$/.test(x.jobId) ? x.jobId : null, deal: x.deal, amount, work, file, thread }), { flag: 'wx' });
+    writeFileSync(join(paths.workTree, folder, 'README.md'), deliveryReadme({ name: d.config.name, task: t, jobId: x.jobId && /^[A-Za-z0-9._:-]{1,120}$/.test(x.jobId) ? x.jobId : null, deal: x.deal, amount, work, file, thread }), { flag: 'wx' });
     await stageAll(d.git, paths);
     if (sha256(readFileSync(join(paths.workTree, rel))) !== work.sha256) return refuse('the written file\'s SHA-256 does not match');
     const [raw, numstat, patch] = await Promise.all([
@@ -139,7 +139,7 @@ async function deliverOnce(d: DeliverDeps, t: TaskInfo, x: Delivery, thread: str
       branch: `ops-agent/${t.id}-delivery-${tag}`,
       title,
       message: `${title}\n\nDelivered by Crow for task ${t.id}. SHA-256 ${work.sha256}.\n`,
-      body: () => deliveryBody({ task: t, folder, work, file, paths: g.paths, newHosts: g.newHosts }),
+      body: () => deliveryBody({ name: d.config.name, task: t, folder, work, file, paths: g.paths, newHosts: g.newHosts }),
     });
     d.log('delivery.pr', { task: t.id, job: x.jobId, number: pr.number });
     return { pr };

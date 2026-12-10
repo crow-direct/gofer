@@ -9,13 +9,13 @@ import { Intake, type Runner } from '../src/intake.ts';
 import { State, type UsageRecord } from '../src/log.ts';
 import { runTask, type Progress } from '../src/task.ts';
 import type { TaskInfo } from '../src/tools.ts';
-import { bareRemote, config, deps, envelope, FakeSlack, fakeQuery, GOFER_USER, initMessage, MEMBER, newPlayed, OPS, startGitHub, taskInfo, tmp, type GhStandIn, type Step } from './helpers.ts';
+import { bareRemote, config, deps, envelope, FakeSlack, fakeQuery, AGENT_USER, initMessage, MEMBER, newPlayed, OPS, startGitHub, taskInfo, tmp, type GhStandIn, type Step } from './helpers.ts';
 
 type J = any;
 const gh: GhStandIn[] = [];
 after(async () => { for (const g of gh) await g.close(); });
 const progress = (): Progress => ({ state: 'waiting', turns: 0, costMicroUsd: 0, since: Date.now(), stoppedBy: null, stopAt: null, reason: null, tokens: 0 });
-const mention = (text: string) => ({ type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${GOFER_USER}> ${text}`, ts: `${1764669600 + Math.floor(Math.random() * 1e6)}.000100` });
+const mention = (text: string) => ({ type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${AGENT_USER}> ${text}`, ts: `${1764669600 + Math.floor(Math.random() * 1e6)}.000100` });
 const rec = (id: string, cost = 0): UsageRecord => ({ task: id, member: MEMBER, repo: 'r', start: new Date().toISOString(), end: new Date().toISOString(), outcome: 'answer', model: 'm', alias: 'sonnet', models: {}, unexpected: [], turns: 1, durationMs: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: cost, pr: null });
 const raw = (over: Record<string, unknown> = {}) => {
   const c = config();
@@ -27,7 +27,7 @@ function intake(o: { state?: State; runner?: Runner } = {}) {
   const slack = new FakeSlack();
   const runs: TaskInfo[] = [];
   const state = o.state ?? new State(join(tmp('rtm'), 'state'));
-  const it = new Intake(c, slack, state, GOFER_USER, o.runner ?? (async (t) => { runs.push(t); return rec(t.id); }), null, () => {});
+  const it = new Intake(c, slack, state, AGENT_USER, o.runner ?? (async (t) => { runs.push(t); return rec(t.id); }), null, () => {});
   return { it, slack, runs, state };
 }
 
@@ -152,7 +152,7 @@ describe('holes', () => {
   });
 
   it('H8 init: with workers on, an init message that omits or empties the agents list is refused', () => {
-    const base = { type: 'system', subtype: 'init', model: 'claude-opus-5-5', permissionMode: 'dontAsk', apiKeySource: 'ANTHROPIC_API_KEY', mcp_servers: [{ name: 'gofer' }], plugins: [], skills: [], tools: [...FILE_TOOLS, 'Task'] };
+    const base = { type: 'system', subtype: 'init', model: 'claude-opus-5-5', permissionMode: 'dontAsk', apiKeySource: 'ANTHROPIC_API_KEY', mcp_servers: [{ name: 'ops-agent' }], plugins: [], skills: [], tools: [...FILE_TOOLS, 'Task'] };
     const exp = { model: 'claude-opus-5-5', ownTools: [], workers: ['reader'] };
     assert.notEqual(checkInit({ ...base }, exp), null, 'no agents field: the check cannot see which subagents exist');
     assert.notEqual(checkInit({ ...base, agents: [] }, exp), null, 'the reader is missing from the run');

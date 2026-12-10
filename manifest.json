@@ -1,12 +1,12 @@
 {
   "display_information": {
-    "name": "Gofer",
+    "name": "Odin",
     "description": "Crow's own engineering and operations agent. It opens draft pull requests and asks Crow to buy.",
     "background_color": "#2b2b2b"
   },
   "features": {
     "bot_user": {
-      "display_name": "Gofer",
+      "display_name": "Odin",
       "always_online": true
     }
   },

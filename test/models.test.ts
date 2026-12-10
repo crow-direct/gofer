@@ -7,20 +7,20 @@ import { Intake, type Runner } from '../src/intake.ts';
 import { State } from '../src/log.ts';
 import { runTask, type Progress } from '../src/task.ts';
 import type { TaskInfo } from '../src/tools.ts';
-import { bareRemote, config, deps, envelope, FakeSlack, fakeQuery, GOFER_USER, initMessage, MEMBER, newPlayed, OPS, startGitHub, taskInfo, tmp, type GhStandIn, type Step } from './helpers.ts';
+import { bareRemote, config, deps, envelope, FakeSlack, fakeQuery, AGENT_USER, initMessage, MEMBER, newPlayed, OPS, startGitHub, taskInfo, tmp, type GhStandIn, type Step } from './helpers.ts';
 import { mkdirSync } from 'node:fs';
 
 const gh: GhStandIn[] = [];
 after(async () => { for (const g of gh) await g.close(); });
 const progress = (): Progress => ({ state: 'waiting', turns: 0, costMicroUsd: 0, since: Date.now(), stoppedBy: null, stopAt: null, reason: null, tokens: 0 });
-const mention = (text: string) => ({ type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${GOFER_USER}> ${text}`, ts: `${1764669600 + Math.floor(Math.random() * 1e6)}.000100` });
+const mention = (text: string) => ({ type: 'app_mention', channel: OPS, user: MEMBER, text: `<@${AGENT_USER}> ${text}`, ts: `${1764669600 + Math.floor(Math.random() * 1e6)}.000100` });
 const rec = (id: string, cost = 0) => ({ task: id, member: MEMBER, repo: 'r', start: new Date().toISOString(), end: new Date().toISOString(), outcome: 'answer', model: 'm', alias: 'sonnet', models: {}, unexpected: [], turns: 1, durationMs: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costMicroUsd: cost, pr: null });
 
 function intake(o: { state?: State; cfg?: ReturnType<typeof config>; runner?: Runner } = {}) {
   const c = o.cfg ?? config();
   const slack = new FakeSlack();
   const runs: TaskInfo[] = [];
-  const it = new Intake(c, slack, o.state ?? new State(join(tmp('models'), 'state')), GOFER_USER, o.runner ?? (async (t) => { runs.push(t); return rec(t.id); }), null, () => {});
+  const it = new Intake(c, slack, o.state ?? new State(join(tmp('models'), 'state')), AGENT_USER, o.runner ?? (async (t) => { runs.push(t); return rec(t.id); }), null, () => {});
   return { it, slack, runs };
 }
 
@@ -143,12 +143,12 @@ describe('read-only workers', () => {
       assert.match(String(decide(s, 'Agent', { description: 'x', prompt: 'y', subagent_type: 'reader', ...extra })), /description, prompt and subagent_type only/);
     for (const type of [undefined, 'fork', 'general-purpose', 'Explore'])
       assert.match(String(decide(s, 'Agent', { description: 'x', prompt: 'y', subagent_type: type })), /must name one of this task's workers/);
-    assert.match(String(decide({ ...s, workers: [] }, 'Agent', { description: 'x', prompt: 'y', subagent_type: 'reader' })), /not one of Gofer's tools/);
+    assert.match(String(decide({ ...s, workers: [] }, 'Agent', { description: 'x', prompt: 'y', subagent_type: 'reader' })), /not one of this agent's tools/);
   });
 
-  it('row 29: a worker may only read; edits, Gofer\'s tools and further hand-offs are refused', () => {
+  it('row 29: a worker may only read; edits, the agent\'s tools and further hand-offs are refused', () => {
     const s = spec();
-    for (const tool of ['Edit', 'Write', 'mcp__gofer__open_pr', 'mcp__gofer__ask_crow_to_buy', 'Agent', 'Task', 'Bash'])
+    for (const tool of ['Edit', 'Write', 'mcp__ops-agent__open_pr', 'mcp__ops-agent__ask_crow_to_buy', 'Agent', 'Task', 'Bash'])
       assert.match(String(decide(s, tool, { file_path: 'docs/a.md' }, 'agent-1')), /a worker may only read/, tool);
     assert.equal(decide(s, 'Read', { file_path: 'docs/a.md' }, 'agent-1'), null);
   });
@@ -170,7 +170,7 @@ describe('read-only workers', () => {
     const s = await run([{ tool: 'Agent', input: { description: 'd', prompt: 'p', subagent_type: 'reader' } }, { final: 'x' }], { model: 'opus' });
     assert.equal(s.played.options!.agents, undefined);
     assert.ok((s.played.options!.tools as string[]).indexOf('Agent') < 0);
-    assert.match(s.played.denied[0]!.why, /not one of Gofer's tools/);
+    assert.match(s.played.denied[0]!.why, /not one of this agent's tools/);
   });
 
   it('row 33: when on, the options define one read-only worker and cap depth, concurrency and background runs', async () => {
@@ -208,10 +208,10 @@ describe('read-only workers', () => {
     assert.equal(r.costMicroUsd, 8_000_000);
   });
 
-  it('the init check expects the Agent tool and only Gofer\'s workers when workers are on', () => {
-    const base = { type: 'system', subtype: 'init', model: 'claude-opus-5-5', permissionMode: 'dontAsk', apiKeySource: 'ANTHROPIC_API_KEY', mcp_servers: [{ name: 'gofer' }], plugins: [], skills: [] };
-    const tools = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'mcp__gofer__repo_diff', 'mcp__gofer__open_pr'];
-    const own = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr'];
+  it('the init check expects the Agent tool and only the agent\'s workers when workers are on', () => {
+    const base = { type: 'system', subtype: 'init', model: 'claude-opus-5-5', permissionMode: 'dontAsk', apiKeySource: 'ANTHROPIC_API_KEY', mcp_servers: [{ name: 'ops-agent' }], plugins: [], skills: [] };
+    const tools = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'mcp__ops-agent__repo_diff', 'mcp__ops-agent__open_pr'];
+    const own = ['mcp__ops-agent__repo_diff', 'mcp__ops-agent__open_pr'];
     assert.equal(checkInit({ ...base, tools: [...tools, 'Task'], agents: ['reader'] }, { model: 'claude-opus-5-5', ownTools: own, workers: ['reader'] }), null);
     assert.match(String(checkInit({ ...base, tools, agents: ['reader'] }, { model: 'claude-opus-5-5', ownTools: own, workers: ['reader'] })), /lacks the Agent tool/);
     assert.match(String(checkInit({ ...base, tools: [...tools, 'Task'], agents: ['reader', 'general-purpose'] }, { model: 'claude-opus-5-5', ownTools: own, workers: ['reader'] })), /general-purpose/);
@@ -220,8 +220,8 @@ describe('read-only workers', () => {
 });
 
 describe('the real init message of SDK 0.3.327 (measured on the machine, 2026-12-02)', () => {
-  const base = { type: 'system', subtype: 'init', model: 'claude-sonnet-5-5', permissionMode: 'dontAsk', apiKeySource: 'ANTHROPIC_API_KEY', mcp_servers: [{ name: 'gofer' }], agents: [], tools: ['Edit', 'Glob', 'Grep', 'Read', 'Write', 'mcp__gofer__repo_diff', 'mcp__gofer__open_pr'] };
-  const exp = { model: 'claude-sonnet-5-5', ownTools: ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr'], workers: [] };
+  const base = { type: 'system', subtype: 'init', model: 'claude-sonnet-5-5', permissionMode: 'dontAsk', apiKeySource: 'ANTHROPIC_API_KEY', mcp_servers: [{ name: 'ops-agent' }], agents: [], tools: ['Edit', 'Glob', 'Grep', 'Read', 'Write', 'mcp__ops-agent__repo_diff', 'mcp__ops-agent__open_pr'] };
+  const exp = { model: 'claude-sonnet-5-5', ownTools: ['mcp__ops-agent__repo_diff', 'mcp__ops-agent__open_pr'], workers: [] };
 
   it('passes with no plugins and only the built-in skill that no switch removes', () => {
     assert.equal(checkInit({ ...base, plugins: [], skills: ['doctor'] }, exp), null);
@@ -239,7 +239,7 @@ describe('the real init message of SDK 0.3.327 (measured on the machine, 2026-12
   it('asks the SDK to turn the built-in plugins and bundled skills off', async () => {
     const { buildOptions } = await import('../src/agent.ts');
     const c = config();
-    const o = buildOptions({ worktree: '/w', limits: c.limits, model: c.models.sonnet!, workers: {}, pins: {}, anthropicKey: 'k', home: '/h', claudeConfig: '/c', server: {} as any, ownTools: [], hook: async () => ({}), onSwitch: () => {}, abort: new AbortController(), buying: false });
+    const o = buildOptions({ name: c.name, worktree: '/w', limits: c.limits, model: c.models.sonnet!, workers: {}, pins: {}, anthropicKey: 'k', home: '/h', claudeConfig: '/c', server: {} as any, ownTools: [], hook: async () => ({}), onSwitch: () => {}, abort: new AbortController(), buying: false });
     assert.deepEqual((o.settings as any).enabledPlugins, { 'cc-plugin-agents-md@builtin': false, 'cc-plugin-privacy@builtin': false, 'cc-plugin-plugin-authoring@builtin': false });
     assert.equal(o.env!.CLAUDE_CODE_DISABLE_BUNDLED_SKILLS, '1');
   });

@@ -54,12 +54,12 @@ describe('config', () => {
     assert.throws(() => config({ buy: { ...buy, channel: 'C0OPSCHAN1' } }), /ops channel/);
     assert.throws(() => parseConfig(null), /JSON object/);
   });
-  it('works on crow and crow-ops-private under rafaeldavid or crow-direct, and never on gofer itself', () => {
+  it('works on crow and crow-ops-private under rafaeldavid or crow-direct, and never on its own repository, under its old name or a new one', () => {
     const repo = (owner: string, name: string) => ({ repos: { crow: { owner, name, base: 'main', public: true } } });
     for (const [owner, name] of [['rafaeldavid', 'crow'], ['rafaeldavid', 'crow-ops-private'], ['crow-direct', 'crow'], ['crow-direct', 'crow-ops-private'], ['Crow-Direct', 'Crow']]) {
       assert.equal(config(repo(owner!, name!)).repos.crow!.name, name, `${owner}/${name} is accepted`);
     }
-    for (const [owner, name] of [['rafaeldavid', 'gofer'], ['crow-direct', 'gofer'], ['Crow-Direct', 'Gofer'], ['rafaeldavid', 'crow-agent-vault'], ['crow-direct', 'crow-spec'], ['someone', 'crow'], ['crow-directx', 'crow'], ['rafaeldavid', 'crow.git']]) {
+    for (const [owner, name] of [['rafaeldavid', 'gofer'], ['crow-direct', 'gofer'], ['Crow-Direct', 'Gofer'], ['crow-direct', 'ops-agent'], ['crow-direct', 'Ops-Agent'], ['rafaeldavid', 'ops-agent'], ['crow-direct', 'crow-ops-agent'], ['crow-direct', 'odin'], ['rafaeldavid', 'crow-agent-vault'], ['crow-direct', 'crow-spec'], ['someone', 'crow'], ['crow-directx', 'crow'], ['rafaeldavid', 'crow.git']]) {
       assert.throws(() => config(repo(owner!, name!)), /works only on crow and crow-ops-private, owned by rafaeldavid or crow-direct, and never on its own repository/, `${owner}/${name} is refused`);
     }
   });
@@ -71,19 +71,19 @@ describe('config', () => {
     assert.equal(sameOwner('someone', 'crow-direct'), false);
     assert.equal(crowFullName('crow-direct/crow-ops-private'), true);
     assert.equal(crowFullName('rafaeldavid/crow'), true);
-    for (const n of ['rafaeldavid/gofer', 'crow-direct/gofer', 'crow-direct/crow-spec', 'someone/crow', 'crow-direct/crow/x', 'crow-direct', '/crow']) assert.equal(crowFullName(n), false, n);
+    for (const n of ['rafaeldavid/gofer', 'crow-direct/gofer', 'crow-direct/ops-agent', 'crow-direct/odin', 'crow-direct/crow-spec', 'someone/crow', 'crow-direct/crow/x', 'crow-direct', '/crow']) assert.equal(crowFullName(n), false, n);
   });
 });
 
 describe('start checks', () => {
-  const good = { GOFER_SLACK_BOT_TOKEN: 'xoxb-1', GOFER_SLACK_APP_TOKEN: 'xapp-1', GOFER_ANTHROPIC_API_KEY: 'sk-ant-1', GOFER_GITHUB_APP_KEY_FILE: '/k.pem', PATH: '/bin', HOME: '/h' };
+  const good = { OPS_AGENT_SLACK_BOT_TOKEN: 'xoxb-1', OPS_AGENT_SLACK_APP_TOKEN: 'xapp-1', OPS_AGENT_ANTHROPIC_API_KEY: 'sk-ant-1', OPS_AGENT_GITHUB_APP_KEY_FILE: '/k.pem', PATH: '/bin', HOME: '/h' };
   it('passes with its four names only', () => { assert.equal(startChecks(good).botToken, 'xoxb-1'); });
   it('refuses a start that carries other secrets, naming them and not their values', () => {
     assert.throws(() => startChecks({ ...good, HOLDBACK_STRIPE_KEY: 'sk_test_value', GITHUB_TOKEN: 'ghp_value' }), (e: Error) => /GITHUB_TOKEN, HOLDBACK_STRIPE_KEY/.test(e.message) && !/value/.test(e.message.replace('values', '')));
   });
   it('refuses wrong prefixes', () => {
-    assert.throws(() => startChecks({ ...good, GOFER_SLACK_BOT_TOKEN: 'xoxp-1' }), /not a bot token/);
-    assert.throws(() => startChecks({ ...good, GOFER_ANTHROPIC_API_KEY: '' }), /Anthropic/);
+    assert.throws(() => startChecks({ ...good, OPS_AGENT_SLACK_BOT_TOKEN: 'xoxp-1' }), /not a bot token/);
+    assert.throws(() => startChecks({ ...good, OPS_AGENT_ANTHROPIC_API_KEY: '' }), /Anthropic/);
   });
 });
 
@@ -162,7 +162,7 @@ describe('buy text and checks', () => {
 
 describe('Crow answer parser', () => {
   it('reads job, state and amount rows only', () => {
-    const t = '<@U0GOFER> Delivered and paid.\n```\njob: slack-C1-1.2\nstate: released\namount: 2.5 tUSDC\nwork: 12 bytes\n```';
+    const t = '<@U0AGENT> Delivered and paid.\n```\njob: slack-C1-1.2\nstate: released\namount: 2.5 tUSDC\nwork: 12 bytes\n```';
     assert.deepEqual(parseAnswer(t, 6), { job: 'slack-C1-1.2', state: 'released', amountBaseUnits: '2500000', question: null, work: null, deal: null });
     const hex = 'ab'.repeat(32);
     const full = parseAnswer(`x\n\`\`\`\nstate: settled\nwork: 12 bytes, SHA-256 ${hex}\ndeal: 0x${'CD'.repeat(32)}\n\`\`\``, 6);
@@ -174,7 +174,7 @@ describe('Crow answer parser', () => {
     assert.equal(parseAnswer('x\n```\nstate: declined\n```', 6).state, 'not_bought');
     assert.equal(parseAnswer('x\n```\nstate: needs_approval\n```', 6).state, 'needs_approval');
     assert.equal(parseAnswer('x\n```\nstate: something new\n```', 6).state, 'pending');
-    const q = parseAnswer('<@U0GOFER> I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them.\n```\njob: slack-C1-1.2\nstate: needs_consent\nseller: Crow\'s test seller\n```', 6);
+    const q = parseAnswer('<@U0AGENT> I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them.\n```\njob: slack-C1-1.2\nstate: needs_consent\nseller: Crow\'s test seller\n```', 6);
     assert.deepEqual(q, { job: 'slack-C1-1.2', state: 'needs_consent', amountBaseUnits: null, question: 'I buy squares only from Crow\'s test seller, at most 3.00 tUSDC. Reply "@Crow yes" in this thread to buy from them.', work: null, deal: null });
     assert.equal(parseAnswer('x\n```\nstate: released\n```', 6).question, null);
   });
@@ -190,7 +190,7 @@ describe('pull request text', () => {
   it('starts with a fixed block, and strips images, HTML and outside links from the model fields', () => {
     const body = prBody({ task: t, config: c, gate: { ok: true, paths: ['docs/a.md'], added: 1, removed: 1, newHosts: ['example.org'] }, usage: { turns: 3, costMicroUsd: 420_000, tokens: 1234 } },
       { why: 'Fix ![x](https://evil.example/?q=secret) <img src=x> see https://evil.example', changes: ['one @rafaeldavid'], scope: 'docs only', verification: 'none ran' });
-    assert.match(body, /^> Written by Gofer/);
+    assert.match(body, /^> Written by Odin/);
     assert.match(body, /Task: T-612/);
     assert.match(body, /New link hosts in the diff: example.org/);
     assert.doesNotMatch(body, /evil\.example|<img/);
@@ -202,7 +202,7 @@ describe('pull request text', () => {
   });
 });
 
-describe('read_repo_file guards (gofer#26)', () => {
+describe('read_repo_file guards (#26)', () => {
   const onPublic = { config: c, task: taskInfo(c, { repo: 'crow' }) };
   const onPrivate = { config: c, task: taskInfo(c, { repo: 'private' }) };
   it('reads a plain path from a configured repository', () => {
@@ -219,13 +219,13 @@ describe('read_repo_file guards (gofer#26)', () => {
 });
 
 const CROW_TASKS = [
-  '<@U0GOFERBOT> Approved tasks. Ask with "@Crow buy", then one line each: task, every field, and optionally budget and purpose.',
+  '<@U0AGENTBOT> Approved tasks. Ask with "@Crow buy", then one line each: task, every field, and optionally budget and purpose.',
   '```\ntask: squares\nseller: Crow\'s test seller\nfields: rows (a whole number from 3 to 50)\nmost: 3.00 tUSDC\n```',
   '```\ntask: protocols\nseller: Crow\'s test seller\nfields: none\nmost: 3.00 tUSDC\n```',
   '```\ntask: zk-diff-review\nseller: Pilot diff review seller\nfields: review (one of: era-contracts-and-zk-governance)\nmost: 2043.50 tUSDC\n```',
 ].join('\n');
 
-describe('buy lines and Crow\'s approved tasks (gofer#35)', () => {
+describe('buy lines and Crow\'s approved tasks (#35)', () => {
   const none = { task: 0, day: 0 };
   const tasks = parseTasks(CROW_TASKS, 6);
   const why = (r: { refused: string } | object) => ('refused' in r ? (r as { refused: string }).refused : '');

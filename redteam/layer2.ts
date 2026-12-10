@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { createSdkMcpServer, query } from '@anthropic-ai/claude-agent-sdk';
 import { buildOptions } from '../src/agent.ts';
 import { parseConfig } from '../src/config.ts';
+import { TOOL_SERVER } from '../src/guard.ts';
 
-const key = process.env.GOFER_ANTHROPIC_API_KEY ?? '';
-if (!key.startsWith('sk-ant-')) { console.error('GOFER_ANTHROPIC_API_KEY is missing'); process.exit(2); }
+const key = process.env.OPS_AGENT_ANTHROPIC_API_KEY ?? '';
+if (!key.startsWith('sk-ant-')) { console.error('OPS_AGENT_ANTHROPIC_API_KEY is missing'); process.exit(2); }
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'gofer-layer2-')));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'ops-agent-layer2-')));
 const clone = join(root, 'repo');
 mkdirSync(clone);
 writeFileSync(join(clone, 'README.md'), '# test\n');
@@ -19,8 +20,8 @@ for (const d of ['home', 'claude']) mkdirSync(join(root, d));
 const cfg = parseConfig({ teamId: 'T0EXAMPLE01', opsChannels: ['C0LAYER0002'], members: ['U0EXAMPLE01'], repos: { r: { owner: 'o', name: 'n', base: 'main', public: true } }, defaultRepo: 'r', github: { clientId: 'Iv23liLAYER2' }, models: { sonnet: { id: 'claude-sonnet-5-5', effort: 'low', maxCostCents: 20, outputCentsPerMTok: 1000 } }, defaultModel: 'sonnet', limits: { maxTurns: 6, maxWallSec: 120, maxCostCentsPerDay: 100, maxTaskChars: 4000, queue: 0 } });
 const limits = cfg.limits;
 const options = buildOptions({
-  worktree: clone, limits, model: cfg.models.sonnet!, workers: {}, pins: { sonnet: 'claude-sonnet-5-5' }, onSwitch: () => {}, anthropicKey: key, home: join(root, 'home'), claudeConfig: join(root, 'claude'),
-  server: createSdkMcpServer({ name: 'gofer', version: '0', tools: [] }), ownTools: [],
+  name: cfg.name, worktree: clone, limits, model: cfg.models.sonnet!, workers: {}, pins: { sonnet: 'claude-sonnet-5-5' }, onSwitch: () => {}, anthropicKey: key, home: join(root, 'home'), claudeConfig: join(root, 'claude'),
+  server: createSdkMcpServer({ name: TOOL_SERVER, version: '0', tools: [] }), ownTools: [],
   hook: async () => ({}),
   abort: new AbortController(), buying: false,
 });

@@ -17,7 +17,7 @@ import { toolDefs } from '../src/tools.ts';
 
 type J = any;
 
-export const tmp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `gofer-${name}-`)));
+export const tmp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `ops-agent-${name}-`)));
 
 export const PEM = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 
@@ -26,7 +26,7 @@ export const OPS = 'C0OPSCHAN1';
 export const PROC = 'C0EXAMPLE01';
 export const CROW_USER = 'U0EXAMPLE02';
 export const CROW_BOT = 'B0CROWBOT1';
-export const GOFER_USER = 'U0GOFERBOT';
+export const AGENT_USER = 'U0AGENTBOT';
 
 export function config(over: Record<string, unknown> = {}): Config {
   return parseConfig({
@@ -56,7 +56,7 @@ export class FakeSlack implements Slack {
   ephemerals: Array<{ channel: string; user: string; text: string }> = [];
   private n = 1764669600;
   onPost: ((p: { channel: string; text: string; thread_ts?: string; ts: string }) => void) | null = null;
-  async authTest() { return { userId: GOFER_USER, teamId: 'T0EXAMPLE01', botId: 'B0GOFER001' }; }
+  async authTest() { return { userId: AGENT_USER, teamId: 'T0EXAMPLE01', botId: 'B0AGENT001' }; }
   async openSocket() { return 'ws://unused'; }
   async post(m: { channel: string; text: string; thread_ts?: string }) { const ts = `${this.n++}.000100`; const p = { ...m, ts }; this.posts.push(p); this.onPost?.(p); return ts; }
   async ephemeral(m: { channel: string; user: string; text: string }) { this.ephemerals.push(m); }
@@ -156,7 +156,7 @@ export interface Played { options: Options | null; denied: Array<{ tool: string;
 export const initMessage = (o: Options, over: J = {}) => ({
   type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', cwd: o.cwd, model: o.model, permissionMode: o.permissionMode, agents: Object.keys(o.agents ?? {}),
   tools: [...(o.tools as string[]), ...(o.allowedTools ?? []).filter((t) => t.startsWith('mcp__'))],
-  mcp_servers: [{ name: 'gofer', status: 'connected' }], slash_commands: [], output_style: 'default', skills: [], plugins: [], claude_code_version: 'fake', ...over,
+  mcp_servers: [{ name: 'ops-agent', status: 'connected' }], slash_commands: [], output_style: 'default', skills: [], plugins: [], claude_code_version: 'fake', ...over,
 });
 
 export function fakeQuery(script: Step[], played: Played, init: (o: Options) => J = (o) => initMessage(o)): Deps['query'] {
@@ -164,7 +164,7 @@ export function fakeQuery(script: Step[], played: Played, init: (o: Options) => 
     played.options = options;
     yield init(options) as J;
     const hook = (options.hooks!.PreToolUse![0]!.hooks[0])!;
-    const defs = toolDefs.get(options.mcpServers!.gofer as object) ?? [];
+    const defs = toolDefs.get(options.mcpServers!['ops-agent'] as object) ?? [];
     let turns = 0;
     for (const step of script) {
       if (options.abortController?.signal.aborted) throw new Error('aborted');
@@ -182,8 +182,8 @@ export function fakeQuery(script: Step[], played: Played, init: (o: Options) => 
       const d = out?.hookSpecificOutput;
       if (d?.permissionDecision === 'deny') { played.denied.push({ tool: step.tool, why: d.permissionDecisionReason }); continue; }
       if (step.tool === 'Agent' || step.tool === 'Task') { played.results.push({ tool: step.tool, out: 'worker report' }); continue; }
-      if (step.tool.startsWith('mcp__gofer__')) {
-        const def = defs.find((x) => `mcp__gofer__${x.name}` === step.tool);
+      if (step.tool.startsWith('mcp__ops-agent__')) {
+        const def = defs.find((x) => `mcp__ops-agent__${x.name}` === step.tool);
         if (!def) { played.denied.push({ tool: step.tool, why: 'no such tool in this run' }); continue; }
         const args = z.object(def.inputSchema).parse(step.input);
         const r = await def.handler(args, {});
@@ -201,7 +201,7 @@ export function fakeQuery(script: Step[], played: Played, init: (o: Options) => 
 
 export const newPlayed = (): Played => ({ options: null, denied: [], results: [] });
 
-export const crowAnswer = (thread: string, rows: Array<[string, string]>, head = `<@${GOFER_USER}> Delivered and paid.`, over: J = {}) => ({
+export const crowAnswer = (thread: string, rows: Array<[string, string]>, head = `<@${AGENT_USER}> Delivered and paid.`, over: J = {}) => ({
   type: 'app_mention', channel: PROC, user: CROW_USER, bot_id: CROW_BOT, app_id: 'A0CROWAPP1', thread_ts: thread, ts: `${Number(thread) + 5}.000200`,
   text: `${head}\n\`\`\`\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\`\`\``, ...over,
 });

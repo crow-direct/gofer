@@ -16,7 +16,7 @@ export class GitError extends Error {}
 export function writeAskpass(dir: string): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, 'askpass.sh');
-  writeFileSync(path, '#!/bin/sh\ncase "$1" in\n  Username*) printf \'%s\\n\' x-access-token ;;\n  *) printf \'%s\\n\' "$GOFER_GIT_TOKEN" ;;\nesac\n', { mode: 0o700 });
+  writeFileSync(path, '#!/bin/sh\ncase "$1" in\n  Username*) printf \'%s\\n\' x-access-token ;;\n  *) printf \'%s\\n\' "$OPS_AGENT_GIT_TOKEN" ;;\nesac\n', { mode: 0o700 });
   chmodSync(path, 0o700);
   return path;
 }
@@ -45,7 +45,7 @@ export function gitEnv(env: GitEnv, token?: string): NodeJS.ProcessEnv {
     LC_ALL: 'C',
   };
   if (env.proxy) { e.HTTPS_PROXY = env.proxy; e.https_proxy = env.proxy; }
-  if (token) e.GOFER_GIT_TOKEN = token;
+  if (token) e.OPS_AGENT_GIT_TOKEN = token;
   return e;
 }
 
@@ -129,7 +129,7 @@ export async function commit(env: GitEnv, p: GitPaths, who: { name: string; emai
 }
 
 export async function pushBranch(env: GitEnv, p: GitPaths, url: string, branch: string, token: string): Promise<void> {
-  if (!/^ops-agent\/[a-z0-9-]{1,80}$/.test(branch)) throw new GitError('the branch name is not one Gofer builds');
+  if (!/^ops-agent\/[a-z0-9-]{1,80}$/.test(branch)) throw new GitError('the branch name is not one this agent builds');
   await git(env, ['push', '--no-verify', '--porcelain', url, `HEAD:refs/heads/${branch}`], { paths: p, token });
 }
 

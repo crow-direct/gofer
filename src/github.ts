@@ -56,10 +56,10 @@ export class GitHub {
   }
 
   private async call(method: string, path: string, auth: string, body?: unknown): Promise<J> {
-    if (!routeAllowed(method, path)) throw new Error(`Gofer's GitHub client refuses ${method} ${path}: not on its route list`);
+    if (!routeAllowed(method, path)) throw new Error(`the agent's GitHub client refuses ${method} ${path}: not on its route list`);
     const res = await this.f(`${this.base}${path}`, {
       method,
-      headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${auth}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'gofer-agent', ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${auth}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'crow-ops-agent', ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30_000),
     });

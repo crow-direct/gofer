@@ -178,7 +178,7 @@ export class Intake {
     if (!buy || !this.waiter) return;
     if (user !== q.member) { await this.reply(channel, thread, `Only <@${q.member}>, who gave this task, can answer Crow's question. Nothing was passed on.`); return; }
     const refused = checkReply(buy, text);
-    if (refused) { await this.reply(channel, thread, `Not passed on to Crow: ${refused}. Reply with "@Gofer" and a short plain answer, such as "@Gofer yes".`); return; }
+    if (refused) { await this.reply(channel, thread, `Not passed on to Crow: ${refused}. Reply with "@${this.c.name}" and a short plain answer, such as "@${this.c.name} yes".`); return; }
     if (!this.waiter.relaying(q.postTs)) { await this.reply(channel, thread, 'Crow\'s question has had its replies. Nothing was passed on; give a new task to ask Crow again.'); return; }
     const ts = await this.slack.post({ channel: buy.channel, thread_ts: q.postTs, text: `<@${buy.crowBotUserId}> ${text.trim()}` });
     this.waiter.relayedAs(q.postTs, ts);

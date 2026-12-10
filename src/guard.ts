@@ -4,7 +4,8 @@ import type { HookCallback, HookJSONOutput } from '@anthropic-ai/claude-agent-sd
 
 export const FILE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'] as const;
 export const READ_TOOLS = ['Read', 'Glob', 'Grep'] as const;
-export const OWN_TOOLS = ['mcp__gofer__repo_diff', 'mcp__gofer__open_pr', 'mcp__gofer__read_repo_file', 'mcp__gofer__ask_crow_to_buy', 'mcp__gofer__ask_crow'] as const;
+export const TOOL_SERVER = 'ops-agent';
+export const OWN_TOOLS = ['mcp__ops-agent__repo_diff', 'mcp__ops-agent__open_pr', 'mcp__ops-agent__read_repo_file', 'mcp__ops-agent__ask_crow_to_buy', 'mcp__ops-agent__ask_crow'] as const;
 
 export const ALWAYS_MAINTAINERS = ['/.github/', '.claude/', 'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'GEMINI.md', '.mcp.json', '.cursor/', '.cursorrules', '.windsurfrules', 'copilot-instructions.md', '.gitmodules', '.gitattributes', 'CODEOWNERS'];
 
@@ -77,7 +78,7 @@ export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: 
   }
   if (tool === 'Agent' || tool === 'Task') {
     const workers = spec.workers ?? [];
-    if (workers.length === 0) return `${tool} is not one of Gofer's tools`;
+    if (workers.length === 0) return `${tool} is not one of this agent's tools`;
     const i = (input ?? {}) as Record<string, unknown>;
     const extra = Object.keys(i).filter((k) => !AGENT_KEYS.has(k));
     if (extra.length) return `a hand-off takes description, prompt and subagent_type only; ${extra.join(', ')} refused`;
@@ -88,20 +89,20 @@ export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: 
     counter.n += 1;
     return null;
   }
-  if (!spec.tools.includes(tool)) return `${tool} is not one of Gofer's tools`;
-  if (tool.startsWith('mcp__gofer__')) return null;
+  if (!spec.tools.includes(tool)) return `${tool} is not one of this agent's tools`;
+  if (tool.startsWith('mcp__ops-agent__')) return null;
   const i = (input ?? {}) as Record<string, unknown>;
   if (tool === 'Read' || tool === 'Edit' || tool === 'Write') {
     if (typeof i.file_path !== 'string') return 'file_path is missing';
     const rel = insideClone(spec.worktree, i.file_path);
     if (rel === null) return 'the path is outside the task folder';
     if (tool === 'Read') {
-      if (SECRET_FILE(basename(rel))) return 'Gofer does not read key or environment files';
-      if (gitPath(rel)) return 'Gofer does not read the .git folder';
+      if (SECRET_FILE(basename(rel))) return 'this agent does not read key or environment files';
+      if (gitPath(rel)) return 'this agent does not read the .git folder';
       return null;
     }
-    if (!ASCII_PATH.test(i.file_path)) return 'Gofer writes only plain ASCII paths';
-    if (rel === '' || gitPath(rel)) return 'Gofer does not write into .git';
+    if (!ASCII_PATH.test(i.file_path)) return 'this agent writes only plain ASCII paths';
+    if (rel === '' || gitPath(rel)) return 'this agent does not write into .git';
     if (protectedPath(rel, spec.maintainers)) return `${rel} is a maintainers-only path`;
     return null;
   }
@@ -110,8 +111,8 @@ export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: 
       if (typeof i.path !== 'string') return 'path must be text';
       const rel = insideClone(spec.worktree, i.path);
       if (rel === null) return 'the path is outside the task folder';
-      if (gitPath(rel)) return 'Gofer does not search the .git folder';
-      if (SECRET_FILE(basename(rel))) return 'Gofer does not read key or environment files';
+      if (gitPath(rel)) return 'this agent does not search the .git folder';
+      if (SECRET_FILE(basename(rel))) return 'this agent does not read key or environment files';
     }
     for (const key of ['pattern', 'glob']) {
       const v = i[key];
@@ -123,7 +124,7 @@ export function decide(spec: GuardSpec, tool: string, input: unknown, agentId?: 
     }
     return null;
   }
-  return `${tool} is not one of Gofer's tools`;
+  return `${tool} is not one of this agent's tools`;
 }
 
 export function guard(spec: GuardSpec, onDeny?: (tool: string, why: string, agentId?: string) => void): HookCallback {
