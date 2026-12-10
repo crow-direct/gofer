@@ -279,6 +279,34 @@ describe('a purchase inside a task', () => {
     assert.equal(s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).length, 1);
   });
 
+  it('asks by task and scope: reads Crow\'s list, posts the lines it wrote, and reaches the approval with no budget asked (gofer#35)', async () => {
+    const LIST = '<@U0GOFERBOT> Approved tasks.\n```\ntask: squares\nseller: Crow\'s test seller\nfields: rows (a whole number from 3 to 50)\nmost: 3.00 tUSDC\n```';
+    const s = await setup([{ tool: 'mcp__gofer__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6' }, purpose: 'the market slide' } }, { final: 'Asked.' }]);
+    s.slack.onPost = (p) => {
+      if (p.channel !== PROC || p.thread_ts) return;
+      if (/ tasks$/.test(p.text)) setTimeout(() => s.d.waiter!.accept({ ...crowAnswer(p.ts, []), text: LIST }), 10);
+      else setTimeout(() => s.d.waiter!.accept(crowAnswer(p.ts, [['job', `slack-${PROC}-${p.ts}`], ['state', 'needs_approval'], ['amount', '2.5 tUSDC']], '<@U0X> Tap Approve purchase to hold 2.50 tUSDC for squares from Crow\'s test seller. Asked by <@U0GOFERBOT>.')), 10);
+    };
+    await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
+    const posts = s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).map((p) => p.text);
+    assert.deepEqual(posts, ['<@U0EXAMPLE02> tasks', '<@U0EXAMPLE02> buy\ntask: squares\nrows: 6\nbudget: 3.00 tUSDC\npurpose: the market slide']);
+    assert.equal(s.played.results[0]!.out.state, 'needs_approval');
+    assert.doesNotMatch(s.slack.texts(OPS).join('\n'), /how much|what budget|\?/i);
+  });
+
+  it('refuses a request off Crow\'s list locally, returns the list, posts no purchase and keeps the task\'s one request', async () => {
+    const LIST = '<@U0GOFERBOT> Approved tasks.\n```\ntask: squares\nseller: Crow\'s test seller\nfields: rows (a whole number from 3 to 50)\nmost: 3.00 tUSDC\n```';
+    const s = await setup([{ tool: 'mcp__gofer__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6', note: 'urgent' } } }, { tool: 'mcp__gofer__ask_crow_to_buy', input: { task: 'squares', scope: { rows: '6' } } }, { final: 'Asked.' }]);
+    (s.d.config.buy as any).waitSec = 1;
+    s.slack.onPost = (p) => { if (p.channel === PROC && !p.thread_ts && / tasks$/.test(p.text)) setTimeout(() => s.d.waiter!.accept({ ...crowAnswer(p.ts, []), text: LIST }), 10); };
+    await runTask(s.d, info('make the market slide table'), new AbortController(), progress());
+    const first = s.played.results[0]!.out;
+    assert.match(first.error, /not a field: note/);
+    assert.equal(first.tasks[0].task, 'squares');
+    const posts = s.slack.posts.filter((p) => p.channel === PROC && !p.thread_ts).map((p) => p.text);
+    assert.deepEqual(posts, ['<@U0EXAMPLE02> tasks', '<@U0EXAMPLE02> buy\ntask: squares\nrows: 6\nbudget: 3.00 tUSDC']);
+  });
+
   it('allows one request per task; a second call asks nothing', async () => {
     const s = await setup([buy, buy, { final: 'x' }]);
     (s.d.config.buy as any).waitSec = 1;

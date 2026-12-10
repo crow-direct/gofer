@@ -42,10 +42,34 @@ export function amountsIn(c: BuyConfig, text: string): string[] | null {
   return out;
 }
 
+const KEY_LINE = /^([a-z][a-z0-9_-]{0,40})\s*:\s*(.*)$/;
+
+export function lineProblem(text: string): string | null {
+  const lines = text.trim().split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+  if (!lines[0] || !/^buy$/i.test(lines[0])) return null;
+  const seen = new Set<string>();
+  for (const [i, l] of lines.slice(1).entries()) {
+    const m = KEY_LINE.exec(l);
+    if (!m) return `line ${i + 2} is not "key: value"; a note goes in purpose: or stays in this thread`;
+    const key = m[1]!.toLowerCase();
+    if (seen.has(key)) return `the line ${key} appears twice`;
+    seen.add(key);
+  }
+  return null;
+}
+
+function countsProblem(c: BuyConfig, counts: { task: number; day: number }): string | null {
+  if (counts.task >= c.maxPerTask) return `this task has made its ${c.maxPerTask} purchase request${c.maxPerTask === 1 ? '' : 's'}`;
+  if (counts.day >= c.maxPerDay) return `today's ${c.maxPerDay} purchase requests are used`;
+  return null;
+}
+
 export function checkRequest(c: BuyConfig, i: BuyInput, counts: { task: number; day: number }): { refused: string } | { most: string } {
-  if (counts.task >= c.maxPerTask) return { refused: `this task has made its ${c.maxPerTask} purchase request${c.maxPerTask === 1 ? '' : 's'}` };
-  if (counts.day >= c.maxPerDay) return { refused: `today's ${c.maxPerDay} purchase requests are used` };
+  const over = countsProblem(c, counts);
+  if (over) return { refused: over };
   const t = i.request.trim();
+  const grammar = lineProblem(t);
+  if (grammar) return { refused: grammar };
   const lines = t.split('\n').map((l) => l.trim());
   if (t.length < 3 || t.length > MAX_REQUEST) return { refused: `the request must hold 3 to ${MAX_REQUEST} characters` };
   if (lines.length > MAX_LINES || lines.some((l) => !l || !PLAIN.test(l) || MARKUP.test(l))) return { refused: `the request must be 1 to ${MAX_LINES} lines of plain ASCII words, without blank lines, markup, mentions or brackets` };
@@ -59,6 +83,73 @@ export function checkRequest(c: BuyConfig, i: BuyInput, counts: { task: number; 
   if (amounts.some((a) => BigInt(a) === 0n)) return { refused: 'an amount must be above 0' };
   if (BigInt(most) > BigInt(c.maxPricePerRequest)) return { refused: `the request names ${units(most, c.token.decimals)} ${c.token.symbol}, above this agent's limit of ${units(c.maxPricePerRequest, c.token.decimals)} ${c.token.symbol} per request` };
   return { most };
+}
+
+export interface CrowField { kind: 'enum' | 'integer' | 'text'; values?: string[]; min?: number; max?: number }
+export interface CrowTask { task: string; seller: string; fields: Record<string, CrowField>; most: string }
+export interface TaskInput { task: string; scope: Record<string, string>; purpose?: string | undefined; budget?: string | undefined }
+
+const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$/;
+const FIELD = /^([a-z][a-z0-9_-]{0,40}) \((?:one of: ([^()]{1,800})|a whole number(?: from (\d{1,12}) to (\d{1,12}))?|([a-z]{1,20}))\)$/;
+
+export function parseTasks(text: string, decimals: number): CrowTask[] {
+  const out: CrowTask[] = [];
+  for (const m of text.matchAll(/```\n([^]*?)\n```/g)) {
+    const row = (k: string) => new RegExp(`^${k}: (.{1,900})$`, 'm').exec(m[1]!)?.[1]?.trim() ?? null;
+    const task = row('task');
+    const most = toBase(row('most') ?? '', decimals);
+    if (!task || !TASK_ID.test(task) || most === null) continue;
+    const fields: Record<string, CrowField> = {};
+    const raw = row('fields') ?? 'none';
+    const parts = raw === 'none' ? [] : raw.split('; ').map((part) => FIELD.exec(part));
+    if (parts.some((f) => !f)) continue;
+    for (const f of parts as RegExpExecArray[]) fields[f[1]!] = f[2] !== undefined ? { kind: 'enum', values: f[2].split(', ').map((v) => v.trim()).filter(Boolean) } : f[5] !== undefined ? { kind: 'text' } : { kind: 'integer', ...(f[3] !== undefined ? { min: Number(f[3]), max: Number(f[4]) } : {}) };
+    if (!out.some((x) => x.task === task)) out.push({ task, seller: (row('seller') ?? '').slice(0, 80), fields, most });
+  }
+  return out;
+}
+
+export function taskRequest(c: BuyConfig, i: TaskInput, tasks: CrowTask[], counts: { task: number; day: number }): { refused: string } | { lines: string; most: string } {
+  const over = countsProblem(c, counts);
+  if (over) return { refused: over };
+  const list = tasks.map((t) => t.task).join(', ') || 'none';
+  const t = tasks.find((x) => x.task === i.task);
+  if (!t) return { refused: `${TASK_ID.test(i.task) ? i.task : 'that task'} is not on Crow's approved task list; approved: ${list}` };
+  const want = Object.keys(t.fields);
+  const given = Object.keys(i.scope);
+  const missing = want.filter((k) => !given.includes(k));
+  const extra = given.filter((k) => !want.includes(k));
+  if (missing.length || extra.length) return { refused: `the scope of ${t.task} is exactly ${want.join(', ') || 'no fields'}${missing.length ? `; missing ${missing.join(', ')}` : ''}${extra.length ? `; not a field: ${extra.slice(0, 5).map((k) => (/^[a-z][a-z0-9_-]{0,40}$/.test(k) ? k : '?')).join(', ')}` : ''}` };
+  const textProblem = (v: string, name: string, max: number): string | null => {
+    const x = v.trim();
+    if (!x || x.length > max || !PLAIN.test(x) || MARKUP.test(x)) return `${name} must be one line of 1 to ${max} plain ASCII characters, without markup, mentions or brackets`;
+    if (OTHER_MONEY.test(x.normalize('NFKC')) || amountsIn(c, x)?.length !== 0) return `${name} must name no amount`;
+    return words(x, name);
+  };
+  const lines = ['buy', `task: ${t.task}`];
+  for (const k of want) {
+    const v = i.scope[k]!.trim();
+    const f = t.fields[k]!;
+    if (f.kind === 'enum' && !f.values!.includes(v)) return { refused: `${k} is one of: ${f.values!.join(', ')}` };
+    const bad = f.kind === 'enum' ? null : textProblem(v, k, 200);
+    if (bad) return { refused: bad };
+    if (f.kind === 'integer' && (!/^\d{1,12}$/.test(v) || (f.min !== undefined && Number(v) < f.min) || (f.max !== undefined && Number(v) > f.max))) return { refused: `${k} is a whole number${f.min !== undefined ? ` from ${f.min} to ${f.max}` : ''}` };
+    lines.push(`${k}: ${v}`);
+  }
+  let most = BigInt(t.most) < BigInt(c.maxPricePerRequest) ? t.most : c.maxPricePerRequest;
+  if (i.budget !== undefined) {
+    const b = toBase(i.budget, c.token.decimals);
+    if (b === null || BigInt(b) === 0n) return { refused: `budget is a plain number of ${c.token.symbol} above 0, such as 2.5` };
+    if (BigInt(b) < BigInt(most)) most = b;
+  }
+  if (BigInt(most) === 0n) return { refused: 'this agent may not spend on purchases' };
+  lines.push(`budget: ${units(most, c.token.decimals)} ${c.token.symbol}`);
+  if (i.purpose !== undefined) {
+    const bad = textProblem(i.purpose, 'purpose', 300);
+    if (bad) return { refused: bad };
+    lines.push(`purpose: ${i.purpose.trim()}`);
+  }
+  return { lines: lines.join('\n'), most };
 }
 
 export function checkReply(c: BuyConfig, text: string): string | null {
@@ -116,7 +207,8 @@ export function parseAnswer(text: string, decimals: number): { job: string | nul
 export interface Asker { channel: string; thread: string; member: string }
 
 interface Watch {
-  kind: 'buy' | 'ask';
+  kind: 'buy' | 'ask' | 'tasks';
+  text?: string;
   done: boolean;
   onFile?: (d: Delivery) => void;
   seen: Set<string>;
@@ -139,7 +231,7 @@ export class BuyWaiter {
   private readonly now: () => number;
   constructor(c: BuyConfig, now: () => number = Date.now) { this.c = c; this.now = now; }
 
-  watch(postTs: string, asker?: Asker, o: { kind?: 'buy' | 'ask'; onFile?: (d: Delivery) => void } = {}): void {
+  watch(postTs: string, asker?: Asker, o: { kind?: 'buy' | 'ask' | 'tasks'; onFile?: (d: Delivery) => void } = {}): void {
     const jobId = jobIdFor(this.c.channel, postTs);
     const kind = o.kind ?? 'buy';
     this.open.set(postTs, { kind, done: false, ...(kind === 'buy' && o.onFile ? { onFile: o.onFile } : {}), seen: new Set(), jobId, jobs: new Set([jobId]), thread: postTs, last: 'pending', amount: null, question: null, relays: 0, ...(asker ? { asker } : {}), changed: [], expires: this.now() + 24 * 3600_000 });
@@ -158,7 +250,8 @@ export class BuyWaiter {
     const w = typeof e.thread_ts === 'string' ? this.open.get(e.thread_ts) : undefined;
     if (!w) return false;
     const a = parseAnswer(String(e.text ?? ''), this.c.token.decimals);
-    if (w.kind === 'ask') {
+    if (w.kind === 'ask' || w.kind === 'tasks') {
+      if (w.kind === 'tasks' && w.text === undefined) w.text = String(e.text ?? '').slice(0, 20_000);
       if (w.last === 'pending') this.moved(w, 'answered', null, null);
       return true;
     }
@@ -224,6 +317,12 @@ export class BuyWaiter {
     });
     await until(ms);
     return this.answer(w);
+  }
+
+  textOf(postTs: string): string | undefined {
+    const w = this.open.get(postTs);
+    if (w?.kind === 'tasks') this.open.delete(postTs);
+    return w?.text;
   }
 
   onLate(postTs: string, f: (a: BuyAnswer) => void): void {
